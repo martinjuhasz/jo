@@ -19,6 +19,11 @@
   {#if linked}
     <a class={['title', { big }]} href="/m/{msg.id}" onclick={(e) => (e.preventDefault(), go(`/m/${msg.id}`))}>{msg.title}</a>
     {#if preview}<p class="text">{preview}</p>{/if}
+    {#if msg.has_image}
+      <a class="thumb" href="/m/{msg.id}" onclick={(e) => (e.preventDefault(), go(`/m/${msg.id}`))}>
+        <img src="/api/app/messages/{msg.id}/image" alt="" loading="lazy" />
+      </a>
+    {/if}
   {:else}
     <h1 class={['title', { big }]}>{msg.title}</h1>
     <p class="by">von {msg.sender} · {clock(msg.created_at)}</p>
@@ -79,6 +84,19 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  .thumb {
+    display: block;
+    margin-top: 12px;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--well);
+  }
+  .thumb img {
+    display: block;
+    width: 100%;
+    max-height: 180px;
+    object-fit: cover;
   }
   .by {
     margin-top: 8px;

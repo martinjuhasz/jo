@@ -28,8 +28,13 @@ async fn start(dir: &PathBuf) -> Srv {
 }
 
 fn sender(s: &Srv, name: &str, streams: &[&str]) -> String {
+    sender_with_hooks(s, name, streams, &[])
+}
+
+fn sender_with_hooks(s: &Srv, name: &str, streams: &[&str], hooks: &[&str]) -> String {
     let streams: Vec<String> = streams.iter().map(|s| s.to_string()).collect();
-    db::create_sender(&s.st.db.lock().unwrap(), name, &streams).unwrap()
+    let hooks: Vec<String> = hooks.iter().map(|h| h.to_string()).collect();
+    db::create_sender(&s.st.db.lock().unwrap(), name, &streams, &hooks).unwrap().1
 }
 
 fn http() -> reqwest::Client {
@@ -219,4 +224,237 @@ async fn same_key_updates_instead_of_duplicating() {
     assert_ne!(third["id"], first["id"]);
     let (code, _) = answer(&s, id, json!({ "answer_id": "spaet" })).await;
     assert_eq!(code, 409, "eine erledigte Meldung lässt sich nicht mehr beantworten");
+}
+
+#[tokio::test]
+async fn patch_updates_open_message_only() {
+    let s = start(&temp_dir("patch")).await;
+    let agent = sender(&s, "t3-agent", &["agents"]);
+    let other = sender(&s, "grafana", &["server"]);
+
+    let (c, m) = post(&s, &agent, &[("stream", "agents"), ("title", "Build läuft"), ("value", "10 %")], "").await;
+    assert_eq!(c, 201);
+    let id = m["id"].as_str().unwrap();
+
+    // Fremder Absender bekommt 404.
+    let foreign = http().patch(format!("{}/api/v1/messages/{id}", s.base)).bearer_auth(&other).json(&json!({ "title": "Hack" })).send().await.unwrap();
+    assert_eq!(foreign.status().as_u16(), 404);
+
+    // Eigener Absender ändert Titel und Kennwert.
+    let patched = http()
+        .patch(format!("{}/api/v1/messages/{id}", s.base))
+        .bearer_auth(&agent)
+        .json(&json!({ "title": "Build läuft (Schritt 2)", "value": "60 %", "text": "**Fast fertig**" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(patched.status().as_u16(), 200);
+
+    let msg: Value = http().get(format!("{}/api/app/messages/{id}", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
+    assert_eq!(msg["title"], "Build läuft (Schritt 2)");
+    assert_eq!(msg["value"], "60 %");
+    assert!(msg["body_html"].as_str().unwrap().contains("<strong>Fast fertig</strong>"));
+
+    // Nach dem Beantworten liefert PATCH 409.
+    assert_eq!(answer(&s, id, json!({ "answer_id": "done1" })).await.0, 200);
+    let closed = http().patch(format!("{}/api/v1/messages/{id}", s.base)).bearer_auth(&agent).json(&json!({ "title": "Zu spät" })).send().await.unwrap();
+    assert_eq!(closed.status().as_u16(), 409);
+}
+
+#[tokio::test]
+async fn history_lists_closed_messages_with_filters() {
+    let s = start(&temp_dir("history")).await;
+    let agent = sender(&s, "t3-agent", &["agents", "server"]);
+
+    let (_, m1) = post(&s, &agent, &[("stream", "agents"), ("title", "Offen")], "").await;
+    let (_, m2) = post(&s, &agent, &[("stream", "agents"), ("title", "Beantwortet"), ("buttons", "Ja,Nein")], "").await;
+    let (_, m3) = post(&s, &agent, &[("stream", "server"), ("title", "Erledigt")], "").await;
+
+    assert_eq!(answer(&s, m2["id"].as_str().unwrap(), json!({ "answer_id": "h1", "action": "Ja" })).await.0, 200);
+    http().post(format!("{}/api/v1/messages/{}/resolve", s.base, m3["id"].as_str().unwrap())).bearer_auth(&agent).send().await.unwrap();
+
+    let all: Value = http().get(format!("{}/api/app/history", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
+    let ids: Vec<&str> = all["messages"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
+    assert!(!ids.contains(&m1["id"].as_str().unwrap()), "offene Meldungen gehören nicht in den Verlauf");
+    assert!(ids.contains(&m2["id"].as_str().unwrap()));
+    assert!(ids.contains(&m3["id"].as_str().unwrap()));
+
+    let only_server: Value = http().get(format!("{}/api/app/history?stream=server&status=resolved", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
+    assert_eq!(only_server["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(only_server["messages"][0]["id"], m3["id"]);
+}
+
+#[tokio::test]
+async fn webhook_delivers_signed_answer_and_rejects_unapproved_url() {
+    let s = start(&temp_dir("webhook")).await;
+
+    // Lokaler Empfänger für den Webhook-Rückkanal.
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, String, Vec<u8>)>(4);
+    let hook_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_base = format!("http://{}", hook_listener.local_addr().unwrap());
+    let hook_app = axum::Router::new().route(
+        "/cb",
+        axum::routing::post(move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+            let tx = tx.clone();
+            async move {
+                let ev = headers.get("x-jo-event").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                let sig = headers.get("x-jo-signature").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                let _ = tx.send((ev, sig, body.to_vec())).await;
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let _hook_task = tokio::spawn(async move { axum::serve(hook_listener, hook_app).await.unwrap() });
+
+    let prefix = format!("{hook_base}/");
+    let token = sender_with_hooks(&s, "nodered", &["agents"], &[&prefix]);
+
+    // Nicht freigegebene URL wird abgelehnt.
+    let (bad, _) = post(&s, &token, &[("stream", "agents"), ("title", "Nein"), ("webhook", "https://evil.example/cb")], "").await;
+    assert_eq!(bad, 403);
+
+    // Freigegebene URL + Secret.
+    let cb_url = format!("{hook_base}/cb");
+    let (code, m) = post(
+        &s,
+        &token,
+        &[("stream", "agents"), ("title", "Starten?"), ("buttons", "Ja,Nein"), ("webhook", &cb_url), ("webhook_secret", "geheim")],
+        "",
+    )
+    .await;
+    assert_eq!(code, 201);
+    let id = m["id"].as_str().unwrap();
+
+    assert_eq!(answer(&s, id, json!({ "answer_id": "wh1", "action": "Ja" })).await.0, 200);
+    let (ev, sig, body) = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
+    assert_eq!(ev, "answered");
+    let expected_sig = format!("sha256={}", hex::encode(jo::webhook::hmac_sha256(b"geheim", &body)));
+    assert_eq!(sig, expected_sig);
+    let parsed: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(parsed["id"], id);
+    assert_eq!(parsed["answer"]["action"], "Ja");
+
+    // Wiederholter Klick mit gleicher answer_id feuert keinen zweiten Webhook.
+    assert_eq!(answer(&s, id, json!({ "answer_id": "wh1", "action": "Ja" })).await.0, 200);
+    assert!(tokio::time::timeout(Duration::from_millis(300), rx.recv()).await.is_err());
+}
+
+#[tokio::test]
+async fn image_upload_and_authenticated_serving() {
+    let s = start(&temp_dir("image")).await;
+    let token = sender(&s, "cam", &["katzen"]);
+    let (_, m) = post(&s, &token, &[("stream", "katzen"), ("title", "Am Napf")], "").await;
+    let id = m["id"].as_str().unwrap();
+    assert_eq!(m["has_image"], false);
+
+    // Ungültige Bytes werden abgewiesen.
+    let bad = http().put(format!("{}/api/v1/messages/{id}/image", s.base)).bearer_auth(&token).body(b"kein bild".to_vec()).send().await.unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+
+    // Minimale PNG-Magic-Bytes.
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let ok = http().put(format!("{}/api/v1/messages/{id}/image", s.base)).bearer_auth(&token).body(png.clone()).send().await.unwrap();
+    assert_eq!(ok.status().as_u16(), 204);
+
+    // Ohne Sitzung kein Zugriff auf das Bild.
+    let unauth = http().get(format!("{}/api/app/messages/{id}/image", s.base)).send().await.unwrap();
+    assert_eq!(unauth.status().as_u16(), 401);
+
+    // Mit Sitzung wird das Bild mit passendem Content-Type geliefert.
+    let img = http().get(format!("{}/api/app/messages/{id}/image", s.base)).header("cookie", &s.cookie).send().await.unwrap();
+    assert_eq!(img.status().as_u16(), 200);
+    assert_eq!(img.headers().get("content-type").unwrap(), "image/png");
+    assert_eq!(img.bytes().await.unwrap().as_ref(), png.as_slice());
+}
+
+#[tokio::test]
+async fn grafana_adapter_creates_updates_and_resolves() {
+    let s = start(&temp_dir("grafana")).await;
+    let token = sender(&s, "grafana", &["server"]);
+
+    let firing = json!({
+        "alerts": [{
+            "status": "firing",
+            "fingerprint": "abc123",
+            "labels": { "alertname": "DiskFull", "severity": "critical", "instance": "winston" },
+            "annotations": { "summary": "Cache fast voll", "description": "Nur noch 5 % frei." },
+            "generatorURL": "https://grafana.juhasz.io/alerting/list",
+            "values": { "A": 95.2 }
+        }]
+    });
+    let r1: Value = http().post(format!("{}/api/v1/grafana?stream=server", s.base)).bearer_auth(&token).json(&firing).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r1, json!({ "created": 1, "updated": 0, "resolved": 0 }));
+
+    // Gleicher Fingerprint aktualisiert statt zu verdoppeln.
+    let r2: Value = http().post(format!("{}/api/v1/grafana?stream=server", s.base)).bearer_auth(&token).json(&firing).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r2, json!({ "created": 0, "updated": 1, "resolved": 0 }));
+
+    let inbox: Value = http().get(format!("{}/api/app/state", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox["messages"][0]["title"], "Cache fast voll");
+    assert_eq!(inbox["messages"][0]["priority"], "high");
+    assert_eq!(inbox["messages"][0]["value"], "95.2");
+
+    // Resolved schließt die offene Meldung automatisch.
+    let resolved = json!({
+        "alerts": [{ "status": "resolved", "fingerprint": "abc123", "labels": { "alertname": "DiskFull" } }]
+    });
+    let r3: Value = http().post(format!("{}/api/v1/grafana?stream=server", s.base)).bearer_auth(&token).json(&resolved).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r3, json!({ "created": 0, "updated": 0, "resolved": 1 }));
+
+    let inbox2: Value = http().get(format!("{}/api/app/state", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
+    assert_eq!(inbox2["messages"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn manage_streams_and_senders_via_app_api() {
+    let s = start(&temp_dir("manage")).await;
+
+    // Stream anlegen und ändern.
+    let st_res = http()
+        .post(format!("{}/api/app/streams", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "id": "smarthome", "name": "Smart Home", "push": "leise", "color": "#a3e635" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(st_res.status().as_u16(), 201);
+
+    let upd = http()
+        .patch(format!("{}/api/app/streams/smarthome", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "push": "laut" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upd.status().as_u16(), 200);
+    assert_eq!(upd.json::<Value>().await.unwrap()["push"], "laut");
+
+    // Absender über App-API anlegen und mit seinem Token senden.
+    let snd = http()
+        .post(format!("{}/api/app/senders", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "name": "ha", "streams": ["smarthome"], "hooks": ["http://home-assistant:8123/"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(snd.status().as_u16(), 201);
+    let snd_body: Value = snd.json().await.unwrap();
+    let tok = snd_body["token"].as_str().unwrap().to_string();
+    let sid = snd_body["sender"]["id"].as_i64().unwrap();
+
+    let (code, _) = post(&s, &tok, &[("stream", "smarthome"), ("title", "Fenster offen")], "").await;
+    assert_eq!(code, 201);
+
+    // Stream mit vorhandenen Meldungen darf nicht gelöscht werden.
+    let del_busy = http().delete(format!("{}/api/app/streams/smarthome", s.base)).header("cookie", &s.cookie).header("x-jo", "1").send().await.unwrap();
+    assert_eq!(del_busy.status().as_u16(), 409);
+
+    // Absender widerrufen -> Token gilt sofort nicht mehr.
+    let rev = http().post(format!("{}/api/app/senders/{sid}/revoke", s.base)).header("cookie", &s.cookie).header("x-jo", "1").send().await.unwrap();
+    assert_eq!(rev.status().as_u16(), 204);
+    assert_eq!(post(&s, &tok, &[("stream", "smarthome"), ("title", "Noch eins")], "").await.0, 401);
 }

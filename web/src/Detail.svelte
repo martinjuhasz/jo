@@ -42,13 +42,24 @@
     refresh();
     go('/');
   }
+
+  function back(e) {
+    e.preventDefault();
+    if (history.length > 1) history.back();
+    else go('/');
+  }
 </script>
 
-<a class="back muted" href="/" onclick={(e) => (e.preventDefault(), go('/'))}><Icon name="back" size={16} width={2.4} />Posteingang</a>
+<a class="back muted" href="/" onclick={back}><Icon name="back" size={16} width={2.4} />Zurück</a>
 
 {#if msg}
   <Card {msg} linked={false} onDone={done} />
   {#if state}<p class={['state', { bad: msg.status === 'expired' }]}>{state}</p>{/if}
+  {#if msg.has_image}
+    <a class="photo" href="/api/app/messages/{msg.id}/image" target="_blank" rel="noopener noreferrer">
+      <img src="/api/app/messages/{msg.id}/image" alt="" loading="lazy" />
+    </a>
+  {/if}
   {#if msg.body_html}
     <!-- Vom Server gerendertes und bereinigtes Markdown des Absenders. -->
     <div class="body">{@html msg.body_html}</div>
@@ -76,6 +87,20 @@
   }
   .state.bad {
     color: var(--dg);
+  }
+  .photo {
+    display: block;
+    margin-top: 14px;
+    border-radius: 22px;
+    overflow: hidden;
+    background: var(--sf);
+  }
+  .photo img {
+    display: block;
+    width: 100%;
+    max-height: 420px;
+    object-fit: contain;
+    background: var(--sf);
   }
   .body {
     margin: 18px 4px 0;

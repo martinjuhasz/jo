@@ -12,6 +12,7 @@
   const quiet = $derived(
     app.data ? app.data.streams.filter((s) => s.push === 'aus').map((s) => ({ stream: s, items: infos.filter((m) => m.stream === s.id) })).filter((g) => g.items.length) : [],
   );
+  const hasInfos = $derived(loud.length > 0 || quiet.length > 0);
 
   let currentId = $state(null);
   let opened = $state({});
@@ -54,60 +55,59 @@
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) later();
   }
 
-  const summary = $derived(questions.length === 0 ? 'nichts wartet' : questions.length === 1 ? 'eine Frage wartet' : `${questions.length} Fragen warten`);
+  const summary = $derived(questions.length === 0 ? '' : questions.length === 1 ? '1 Frage' : `${questions.length} Fragen`);
 </script>
 
 <header class="top">
   <h1>Posteingang</h1>
-  <span class="muted">{summary}</span>
+  {#if summary}<span class="muted">{summary}</span>{/if}
 </header>
 
-<section class="stack" aria-label="Fragen" onpointerdown={down} onpointerup={up}>
+{#if !current && !hasInfos}
+  <section class="empty" aria-label="Leer">
+    <span class="ok"><Icon name="check" size={24} width={2.6} /></span>
+    <strong>Alles erledigt</strong>
+  </section>
+{:else}
   {#if current}
-    {#if next}<div class="peek" aria-hidden="true" style="background: {streamOf(next.stream).color}"></div>{/if}
-    {#key current.id}
-      <Card msg={current} limit={4} onDone={() => answered(current.id)} />
-    {/key}
-  {:else}
-    <div class="empty">
-      <span class="ok"><Icon name="check" size={24} width={2.6} /></span>
-      <strong>Niemand wartet auf dich</strong>
-      <span class="muted small">Alle Fragen sind beantwortet.</span>
+    <section class="stack" aria-label="Fragen" onpointerdown={down} onpointerup={up}>
+      {#if next}<div class="peek" aria-hidden="true" style="background: {streamOf(next.stream).color}"></div>{/if}
+      {#key current.id}
+        <Card msg={current} limit={4} onDone={() => answered(current.id)} />
+      {/key}
+    </section>
+
+    {#if questions.length > 1}
+      <div class="pager">
+        <span class="muted small">Frage {index + 1} von {questions.length}</span>
+        <button onclick={later}>Später, nächste <Icon name="arrow" size={16} width={2.4} /></button>
+      </div>
+    {/if}
+  {/if}
+
+  {#if hasInfos}
+    <div class="head">
+      <h2>Zur Kenntnis · {loud.length + quiet.reduce((n, g) => n + g.items.length, 0)}</h2>
+      {#if loud.length > 1}<button onclick={() => markRead(loud)}>Alle gelesen</button>{/if}
+    </div>
+    <div class="list">
+      {#each loud as m (m.id)}
+        {@render row(m)}
+      {/each}
+      {#each quiet as g (g.stream.id)}
+        <button class="row group" aria-expanded={!!opened[g.stream.id]} onclick={() => (opened[g.stream.id] = !opened[g.stream.id])}>
+          <span class="chip" style="background: {g.stream.color}">{g.items.length}</span>
+          <span class="what"><strong>{g.stream.name}</strong><span class="muted small">gesammelt, ohne Push</span></span>
+          <span class={['end muted', { open: opened[g.stream.id] }]}><Icon name="chevron" size={16} /></span>
+        </button>
+        {#if opened[g.stream.id]}
+          {#each g.items as m (m.id)}
+            {@render row(m)}
+          {/each}
+        {/if}
+      {/each}
     </div>
   {/if}
-</section>
-
-{#if questions.length > 1}
-  <div class="pager">
-    <span class="muted small">Frage {index + 1} von {questions.length}</span>
-    <button onclick={later}>Später, nächste <Icon name="arrow" size={16} width={2.4} /></button>
-  </div>
-{/if}
-
-<div class="head">
-  <h2>Zur Kenntnis · {loud.length}</h2>
-  {#if loud.length > 1}<button onclick={() => markRead(loud)}>Alle gelesen</button>{/if}
-</div>
-{#if loud.length || quiet.length}
-  <div class="list">
-    {#each loud as m (m.id)}
-      {@render row(m)}
-    {/each}
-    {#each quiet as g (g.stream.id)}
-      <button class="row group" aria-expanded={!!opened[g.stream.id]} onclick={() => (opened[g.stream.id] = !opened[g.stream.id])}>
-        <span class="chip" style="background: {g.stream.color}">{g.items.length}</span>
-        <span class="what"><strong>{g.stream.name}</strong><span class="muted small">gesammelt, ohne Push</span></span>
-        <span class={['end muted', { open: opened[g.stream.id] }]}><Icon name="chevron" size={16} /></span>
-      </button>
-      {#if opened[g.stream.id]}
-        {#each g.items as m (m.id)}
-          {@render row(m)}
-        {/each}
-      {/if}
-    {/each}
-  </div>
-{:else}
-  <p class="muted small none">Nichts Neues.</p>
 {/if}
 
 {#snippet row(m)}
@@ -147,18 +147,19 @@
     border-radius: 28px;
   }
   .empty {
-    min-height: 220px;
+    margin-top: 24px;
+    min-height: 200px;
     border-radius: 28px;
     background: var(--sf);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 12px;
     text-align: center;
   }
   .empty strong {
-    font-size: 22px;
+    font-size: 20px;
     letter-spacing: -0.02em;
   }
   .ok {
@@ -271,8 +272,5 @@
   }
   .end.open {
     transform: rotate(90deg);
-  }
-  .none {
-    margin: 0 4px;
   }
 </style>

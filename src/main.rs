@@ -16,7 +16,7 @@ fn config() -> Config {
 }
 
 fn usage() -> ! {
-    eprintln!("jo [serve]\njo sender add <name> <stream[,stream]>\njo sender list\njo sender revoke <name>");
+    eprintln!("jo [serve]\njo sender add <name> <stream[,stream]> [--hook <prefix>...]\njo sender list\njo sender revoke <name>");
     std::process::exit(2)
 }
 
@@ -45,11 +45,21 @@ async fn main() {
     });
     match a.as_slice() {
         [] | ["serve"] => serve(st).await,
-        ["sender", "add", name, streams] => {
+        ["sender", "add", name, streams, rest @ ..] => {
             let streams: Vec<String> = streams.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let mut hooks = vec![];
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] == "--hook" && i + 1 < rest.len() {
+                    hooks.push(rest[i + 1].to_string());
+                    i += 2;
+                } else {
+                    usage();
+                }
+            }
             let c = st.db.lock().unwrap();
-            match db::create_sender(&c, name, &streams) {
-                Ok(token) => println!("Absender {name} angelegt. Der Token wird nur jetzt angezeigt:\n{token}"),
+            match db::create_sender(&c, name, &streams, &hooks) {
+                Ok((_, token)) => println!("Absender {name} angelegt. Der Token wird nur jetzt angezeigt:\n{token}"),
                 Err(e) => {
                     eprintln!("Fehler: {e}");
                     std::process::exit(1)

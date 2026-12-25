@@ -2,7 +2,7 @@
 
 Posteingang für alles, was Server und Agenten melden oder fragen. Eine PWA für einen Nutzer, ein Container, SQLite.
 
-Stand: Durchstich. Es gibt Streams, Posteingang, alle Antwortarten, Warten auf die Antwort, Web Push, Absender-Token und die Anmeldung über OIDC. Es fehlen noch Verlauf, Webhook, Bild, Ändern einer Meldung, der Grafana-Adapter und die Verwaltung in der Oberfläche.
+Funktionen: Streams, Posteingang, Verlauf, alle Antwortarten, Warten auf die Antwort (`?wait=…`), asynchroner Webhook-Rückkanal, Bildanhänge, Ändern offener Meldungen, Grafana-Adapter, Web Push, Absender-Token, Verwaltung in der Oberfläche und Anmeldung über OIDC.
 
 ## Senden
 
@@ -21,6 +21,14 @@ curl -H "Authorization: Bearer $JO_TOKEN" \
   "https://jo.juhasz.io/api/v1/messages?wait=300"
 ```
 
+Mit Bild (Multipart oder separat per `PUT`):
+
+```sh
+curl -H "Authorization: Bearer $JO_TOKEN" \
+  -F stream=katzen -F title="Am Futterplatz" -F image=@snap.jpg \
+  https://jo.juhasz.io/api/v1/messages
+```
+
 Die Antwort: `{"id":"…","status":"answered","answer":{"action":"Neu starten","selected":[],"text":null},…}`.
 `status` ist `open`, `answered`, `expired`, `resolved` oder `withdrawn`. Abgelaufen ist nie eine Zustimmung.
 
@@ -36,29 +44,34 @@ Die Antwort: `{"id":"…","status":"answered","answer":{"action":"Neu starten","
 | `select`, `multiple` | Auswahl aus einer Liste, einfach oder mehrfach |
 | `input` | Freitext, allein oder zusätzlich zur Auswahl |
 | `expires_in` | Frist, z. B. `30s`, `15m`, `2h`, `1d` |
+| `webhook`, `webhook_secret` | optionaler Rückkanal bei `answered`/`expired` (URL muss zu den freigegebenen Präfixen des Absenders passen; mit Secret als `X-Jo-Signature: sha256=…`) |
+| `image` | Bildanhang (PNG, JPEG, WebP, GIF, max. 5 MiB) bei `multipart/form-data` oder via `PUT /api/v1/messages/{id}/image` |
 
-Felder als Formular oder als JSON. Weitere Aufrufe, alle mit demselben Token und nur für eigene Meldungen:
+Felder als Formular, Multipart oder als JSON. Weitere Aufrufe, alle mit demselben Token und nur für eigene Meldungen:
 
 - `GET /api/v1/messages/{id}?wait=60` fragt den Stand ab oder wartet darauf
+- `PATCH /api/v1/messages/{id}` ändert Felder einer offenen Meldung (ohne erneuten Push)
+- `PUT /api/v1/messages/{id}/image` hängt ein Bild an eine offene Meldung an
 - `POST /api/v1/messages/{id}/resolve` meldet erledigt
 - `DELETE /api/v1/messages/{id}` zieht zurück
+- `POST /api/v1/grafana?stream=server` nimmt Grafana-Alerting-Webhooks an (`firing` → anlegen/aktualisieren per `fingerprint`, `resolved` → automatisch erledigen)
 
 ## Absender
 
 ```sh
-jo sender add t3-agent agents      # zeigt den Token ein einziges Mal
+jo sender add t3-agent agents [--hook http://nodered:1880/hooks/]   # zeigt den Token ein einziges Mal
 jo sender list
 jo sender revoke t3-agent
 ```
 
-Im Container: `docker exec jo jo sender add …`.
+Im Container: `docker exec jo jo sender add …` — oder direkt in der App unter **Einstellungen**.
 
 ## Betrieb
 
 | Variable | Bedeutung |
 |---|---|
 | `JO_BASE_URL` | öffentliche Adresse, z. B. `https://jo.juhasz.io` |
-| `JO_DATA_DIR` | Ordner für `jo.db`, im Image `/data` |
+| `JO_DATA_DIR` | Ordner für `jo.db` und `images/`, im Image `/data` |
 | `JO_LISTEN` | Standard `0.0.0.0:8080` |
 | `JO_OIDC_ISSUER`, `JO_OIDC_CLIENT_ID` | OIDC-Anbieter und öffentlicher Client (PKCE, ohne Secret), Rückruf `…/auth/callback` |
 

@@ -3,14 +3,18 @@ pub mod app_api;
 pub mod assets;
 pub mod auth;
 pub mod db;
+pub mod grafana;
+pub mod images;
 pub mod push;
 pub mod sender_api;
+pub mod webhook;
 
 use axum::{
     Json, Router,
+    extract::DefaultBodyLimit,
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post, put},
 };
 use std::{
     path::PathBuf,
@@ -84,31 +88,44 @@ pub fn router(st: St) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/v1/messages", post(sender_api::create))
-        .route("/api/v1/messages/{id}", get(sender_api::read).delete(sender_api::withdraw))
+        .route("/api/v1/messages/{id}", get(sender_api::read).patch(sender_api::update).delete(sender_api::withdraw))
         .route("/api/v1/messages/{id}/resolve", post(sender_api::resolve))
+        .route("/api/v1/messages/{id}/image", put(sender_api::upload_image))
+        .route("/api/v1/grafana", post(grafana::ingest))
         .route("/api/app/state", get(app_api::state))
+        .route("/api/app/history", get(app_api::history))
         .route("/api/app/messages/{id}", get(app_api::message))
+        .route("/api/app/messages/{id}/image", get(app_api::image))
         .route("/api/app/messages/{id}/answer", post(app_api::answer))
         .route("/api/app/push/subscribe", post(app_api::subscribe))
         .route("/api/app/push/test", post(app_api::push_test))
+        .route("/api/app/streams", post(app_api::create_stream))
+        .route("/api/app/streams/{id}", patch(app_api::update_stream).delete(app_api::delete_stream))
+        .route("/api/app/senders", post(app_api::create_sender))
+        .route("/api/app/senders/{id}", patch(app_api::update_sender))
+        .route("/api/app/senders/{id}/revoke", post(app_api::revoke_sender))
         .route("/auth/login", get(auth::login))
         .route("/auth/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
         .fallback(assets::serve)
+        .layer(DefaultBodyLimit::max(6 * 1024 * 1024))
         .with_state(st)
 }
 
-/// Setzt abgelaufene Meldungen regelmäßig auf "expired" und weckt Wartende.
+/// Setzt abgelaufene Meldungen regelmäßig auf "expired", weckt Wartende und feuert Webhooks.
 pub fn spawn_expiry(st: St) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let n = {
+            let expired = {
                 let c = st.db.lock().unwrap();
-                db::expire_due(&c).unwrap_or(0)
+                db::expire_due(&c).unwrap_or_default()
             };
-            if n > 0 {
+            if !expired.is_empty() {
                 st.changed.notify_waiters();
+                for m in expired {
+                    webhook::deliver(st.clone(), m);
+                }
             }
         }
     });

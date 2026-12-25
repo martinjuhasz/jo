@@ -29,7 +29,10 @@
 }
 html,
 body {
+  height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--fg);
   font-family: 'Manrope Variable', system-ui, sans-serif;
@@ -37,6 +40,9 @@ body {
   line-height: 1.4;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+#app {
+  height: 100%;
 }
 a {
   color: inherit;
