@@ -56,6 +56,7 @@
   }
 
   const summary = $derived(questions.length === 0 ? '' : questions.length === 1 ? '1 Frage' : `${questions.length} Fragen`);
+  const today = new Date().toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
 </script>
 
 <header class="top">
@@ -64,10 +65,13 @@
 </header>
 
 {#if !current && !hasInfos}
-  <section class="empty" aria-label="Leer">
-    <span class="ok"><Icon name="check" size={24} width={2.6} /></span>
-    <strong>Alles erledigt</strong>
-  </section>
+  <article class="empty" aria-label="Leer">
+    <header>
+      <span class="who">Ruhe</span>
+      <span class="when">{today}</span>
+    </header>
+    <p class="done-title">Alles erledigt.</p>
+  </article>
 {:else}
   {#if current}
     <section class="stack" aria-label="Fragen" onpointerdown={down} onpointerup={up}>
@@ -147,30 +151,40 @@
     border-radius: 28px;
   }
   .empty {
-    margin-top: 24px;
-    min-height: 200px;
+    margin-top: 18px;
+    min-height: 168px;
+    padding: 18px;
     border-radius: 28px;
-    background: var(--sf);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    text-align: center;
-  }
-  .empty strong {
-    font-size: 20px;
-    letter-spacing: -0.02em;
-  }
-  .ok {
-    width: 52px;
-    height: 52px;
-    border-radius: 50%;
     background: #6ee7b7;
     color: var(--ink);
     display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .empty header {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
-    justify-content: center;
+    gap: 12px;
+  }
+  .empty .who {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  .empty .when {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-soft);
+  }
+  .empty .done-title {
+    margin-top: 28px;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.08;
   }
   .pager {
     margin: 20px 0 0 4px;
