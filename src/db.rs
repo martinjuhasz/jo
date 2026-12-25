@@ -1,0 +1,338 @@
+use base64::Engine;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+pub fn random_id(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    rand::fill(&mut b[..]);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+pub fn hash(s: &str) -> String {
+    hex::encode(Sha256::digest(s.as_bytes()))
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS streams(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, push TEXT NOT NULL DEFAULT 'laut',
+  color TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS senders(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+  streams TEXT NOT NULL, hooks TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL, revoked_at INTEGER, last_used_at INTEGER);
+CREATE TABLE IF NOT EXISTS messages(
+  id TEXT PRIMARY KEY, stream TEXT NOT NULL, sender_id INTEGER NOT NULL, key TEXT,
+  title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '',
+  link TEXT, value TEXT, priority TEXT NOT NULL DEFAULT 'normal',
+  actions TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'open',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER,
+  answered_at INTEGER, answer TEXT, answer_id TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS messages_open_key ON messages(sender_id, key)
+  WHERE key IS NOT NULL AND status = 'open';
+CREATE INDEX IF NOT EXISTS messages_status ON messages(status, created_at);
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+  endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, last_ok_at INTEGER, last_error TEXT, gone_at INTEGER);
+CREATE TABLE IF NOT EXISTS sessions(id_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+";
+
+pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
+    let c = Connection::open(path)?;
+    c.pragma_update(None, "journal_mode", "WAL")?;
+    c.pragma_update(None, "synchronous", "NORMAL")?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    c.execute_batch(SCHEMA)?;
+    let n: i64 = c.query_row("SELECT count(*) FROM streams", [], |r| r.get(0))?;
+    if n == 0 {
+        for (i, (id, push, color)) in [
+            ("server", "laut", "#ff8577"),
+            ("agents", "laut", "#9d8cff"),
+            ("katzen", "leise", "#ffc857"),
+            ("backups", "leise", "#6ee7b7"),
+            ("updates", "aus", "#5cc8ff"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            c.execute("INSERT INTO streams(id,name,push,color,pos) VALUES(?1,?1,?2,?3,?4)", params![id, push, color, i as i64])?;
+        }
+    }
+    Ok(c)
+}
+
+pub fn get_setting(c: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()
+}
+pub fn set_setting(c: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    c.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2", params![key, value])?;
+    Ok(())
+}
+
+// ---------- Streams ----------
+#[derive(Serialize, Clone)]
+pub struct Stream {
+    pub id: String,
+    pub name: String,
+    pub push: String,
+    pub color: String,
+}
+pub fn streams(c: &Connection) -> rusqlite::Result<Vec<Stream>> {
+    let mut q = c.prepare("SELECT id,name,push,color FROM streams ORDER BY pos")?;
+    q.query_map([], |r| Ok(Stream { id: r.get(0)?, name: r.get(1)?, push: r.get(2)?, color: r.get(3)? }))?.collect()
+}
+pub fn stream(c: &Connection, id: &str) -> rusqlite::Result<Option<Stream>> {
+    Ok(streams(c)?.into_iter().find(|s| s.id == id))
+}
+
+// ---------- Absender ----------
+pub struct Sender {
+    pub id: i64,
+    pub name: String,
+    pub streams: Vec<String>,
+}
+
+pub fn create_sender(c: &Connection, name: &str, streams: &[String]) -> Result<String, String> {
+    if name.is_empty() || streams.is_empty() {
+        return Err("Name und mindestens ein Stream sind nötig".into());
+    }
+    for s in streams {
+        if stream(c, s).map_err(|e| e.to_string())?.is_none() {
+            return Err(format!("Stream {s} gibt es nicht"));
+        }
+    }
+    let token = format!("jo_{}", random_id(32));
+    c.execute(
+        "INSERT INTO senders(name,token_hash,streams,created_at) VALUES(?1,?2,?3,?4)",
+        params![name, hash(&token), serde_json::to_string(streams).unwrap(), now()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(token)
+}
+
+pub fn sender_by_token(c: &Connection, token: &str) -> rusqlite::Result<Option<Sender>> {
+    let s = c
+        .query_row("SELECT id,name,streams FROM senders WHERE token_hash=?1 AND revoked_at IS NULL", [hash(token)], |r| {
+            let streams: String = r.get(2)?;
+            Ok(Sender { id: r.get(0)?, name: r.get(1)?, streams: serde_json::from_str(&streams).unwrap_or_default() })
+        })
+        .optional()?;
+    if let Some(s) = &s {
+        c.execute("UPDATE senders SET last_used_at=?1 WHERE id=?2", params![now(), s.id])?;
+    }
+    Ok(s)
+}
+
+pub fn list_senders(c: &Connection) -> rusqlite::Result<Vec<(String, String, bool)>> {
+    let mut q = c.prepare("SELECT name,streams,revoked_at IS NOT NULL FROM senders ORDER BY id")?;
+    q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
+}
+
+pub fn revoke_sender(c: &Connection, name: &str) -> rusqlite::Result<usize> {
+    c.execute("UPDATE senders SET revoked_at=?1 WHERE name=?2 AND revoked_at IS NULL", params![now(), name])
+}
+
+// ---------- Meldungen ----------
+#[derive(Serialize, Clone)]
+pub struct Msg {
+    pub id: String,
+    pub stream: String,
+    pub sender: String,
+    #[serde(skip)]
+    pub sender_id: i64,
+    pub key: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub body_html: String,
+    pub link: Option<String>,
+    pub value: Option<String>,
+    pub priority: String,
+    pub actions: Value,
+    pub status: String,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+    pub answered_at: Option<i64>,
+    pub answer: Option<Value>,
+    #[serde(skip)]
+    pub answer_id: Option<String>,
+}
+
+const COLS: &str = "m.id,m.stream,s.name,m.sender_id,m.key,m.title,m.body,m.body_html,m.link,m.value,m.priority,m.actions,m.status,m.created_at,m.expires_at,m.answered_at,m.answer,m.answer_id";
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Msg> {
+    let actions: String = r.get(11)?;
+    let answer: Option<String> = r.get(16)?;
+    Ok(Msg {
+        id: r.get(0)?,
+        stream: r.get(1)?,
+        sender: r.get(2)?,
+        sender_id: r.get(3)?,
+        key: r.get(4)?,
+        title: r.get(5)?,
+        body: r.get(6)?,
+        body_html: r.get(7)?,
+        link: r.get(8)?,
+        value: r.get(9)?,
+        priority: r.get(10)?,
+        actions: serde_json::from_str(&actions).unwrap_or(Value::Null),
+        status: r.get(12)?,
+        created_at: r.get(13)?,
+        expires_at: r.get(14)?,
+        answered_at: r.get(15)?,
+        answer: answer.and_then(|a| serde_json::from_str(&a).ok()),
+        answer_id: r.get(17)?,
+    })
+}
+
+pub fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<Msg>> {
+    c.query_row(&format!("SELECT {COLS} FROM messages m JOIN senders s ON s.id=m.sender_id WHERE m.id=?1"), [id], row).optional()
+}
+
+pub fn open_messages(c: &Connection) -> rusqlite::Result<Vec<Msg>> {
+    let mut q = c.prepare(&format!("SELECT {COLS} FROM messages m JOIN senders s ON s.id=m.sender_id WHERE m.status='open' ORDER BY m.created_at DESC, m.rowid DESC"))?;
+    q.query_map([], row)?.collect()
+}
+
+pub fn open_by_key(c: &Connection, sender_id: i64, key: &str) -> rusqlite::Result<Option<String>> {
+    c.query_row("SELECT id FROM messages WHERE sender_id=?1 AND key=?2 AND status='open'", params![sender_id, key], |r| r.get(0)).optional()
+}
+
+pub struct NewMsg {
+    pub stream: String,
+    pub key: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub body_html: String,
+    pub link: Option<String>,
+    pub value: Option<String>,
+    pub priority: String,
+    pub actions: Value,
+    pub expires_at: Option<i64>,
+}
+
+pub fn insert(c: &Connection, sender_id: i64, m: &NewMsg) -> rusqlite::Result<String> {
+    let id = random_id(9);
+    let t = now();
+    c.execute(
+        "INSERT INTO messages(id,stream,sender_id,key,title,body,body_html,link,value,priority,actions,created_at,updated_at,expires_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13)",
+        params![id, m.stream, sender_id, m.key, m.title, m.body, m.body_html, m.link, m.value, m.priority, m.actions.to_string(), t, m.expires_at],
+    )?;
+    Ok(id)
+}
+
+/// Gleicher Schlüssel, Meldung noch offen: Inhalt ersetzen statt neu anlegen.
+pub fn update_open(c: &Connection, id: &str, m: &NewMsg) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE messages SET stream=?2,title=?3,body=?4,body_html=?5,link=?6,value=?7,priority=?8,actions=?9,expires_at=?10,updated_at=?11
+         WHERE id=?1 AND status='open'",
+        params![id, m.stream, m.title, m.body, m.body_html, m.link, m.value, m.priority, m.actions.to_string(), m.expires_at, now()],
+    )
+}
+
+pub fn expire_due(c: &Connection) -> rusqlite::Result<usize> {
+    let t = now();
+    c.execute("UPDATE messages SET status='expired', updated_at=?1 WHERE status='open' AND expires_at IS NOT NULL AND expires_at<=?1", [t])
+}
+
+/// Absender zieht zurück ("withdrawn") oder meldet erledigt ("resolved"). Nur offene Meldungen.
+pub fn close(c: &Connection, id: &str, sender_id: i64, status: &str) -> rusqlite::Result<usize> {
+    c.execute("UPDATE messages SET status=?3, updated_at=?4 WHERE id=?1 AND sender_id=?2 AND status='open'", params![id, sender_id, status, now()])
+}
+
+pub enum Answered {
+    Ok(Msg),
+    /// Eine andere Antwort war schneller; die gültige steht in der Meldung.
+    Conflict(Msg),
+    Expired(Msg),
+    NotFound,
+}
+
+/// Genau eine Antwort zählt: ein einziges UPDATE, das nur auf einer offenen, nicht abgelaufenen Meldung greift.
+pub fn answer(c: &Connection, id: &str, answer_id: &str, answer: &Value) -> rusqlite::Result<Answered> {
+    let t = now();
+    let n = c.execute(
+        "UPDATE messages SET status='answered', answer=?2, answer_id=?3, answered_at=?4, updated_at=?4
+         WHERE id=?1 AND status='open' AND (expires_at IS NULL OR expires_at>?4)",
+        params![id, answer.to_string(), answer_id, t],
+    )?;
+    expire_due(c)?;
+    let Some(m) = get(c, id)? else { return Ok(Answered::NotFound) };
+    Ok(if n == 1 || (m.status == "answered" && m.answer_id.as_deref() == Some(answer_id)) {
+        Answered::Ok(m)
+    } else if m.status == "expired" {
+        Answered::Expired(m)
+    } else {
+        Answered::Conflict(m)
+    })
+}
+
+pub fn badge(c: &Connection) -> rusqlite::Result<i64> {
+    c.query_row("SELECT count(*) FROM messages m JOIN streams s ON s.id=m.stream WHERE m.status='open' AND s.push<>'aus'", [], |r| r.get(0))
+}
+
+// ---------- Push-Anmeldungen ----------
+#[derive(Serialize, Clone)]
+pub struct Sub {
+    pub endpoint: String,
+    #[serde(skip)]
+    pub p256dh: String,
+    #[serde(skip)]
+    pub auth: String,
+    pub label: String,
+    pub seen_at: i64,
+    pub last_ok_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub gone_at: Option<i64>,
+}
+
+pub fn upsert_sub(c: &Connection, endpoint: &str, p256dh: &str, auth: &str, label: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO push_subscriptions(endpoint,p256dh,auth,label,created_at,seen_at) VALUES(?1,?2,?3,?4,?5,?5)
+         ON CONFLICT(endpoint) DO UPDATE SET p256dh=?2, auth=?3, label=?4, seen_at=?5, gone_at=NULL",
+        params![endpoint, p256dh, auth, label, now()],
+    )?;
+    Ok(())
+}
+
+pub fn subs(c: &Connection, include_gone: bool) -> rusqlite::Result<Vec<Sub>> {
+    let mut q = c.prepare("SELECT endpoint,p256dh,auth,label,seen_at,last_ok_at,last_error,gone_at FROM push_subscriptions WHERE ?1 OR gone_at IS NULL ORDER BY created_at")?;
+    q.query_map([include_gone], |r| {
+        Ok(Sub { endpoint: r.get(0)?, p256dh: r.get(1)?, auth: r.get(2)?, label: r.get(3)?, seen_at: r.get(4)?, last_ok_at: r.get(5)?, last_error: r.get(6)?, gone_at: r.get(7)? })
+    })?
+    .collect()
+}
+
+pub fn sub_result(c: &Connection, endpoint: &str, ok: bool, gone: bool, error: Option<&str>) -> rusqlite::Result<()> {
+    let t = now();
+    if ok {
+        c.execute("UPDATE push_subscriptions SET last_ok_at=?2, last_error=NULL WHERE endpoint=?1", params![endpoint, t])?;
+    } else {
+        c.execute(
+            "UPDATE push_subscriptions SET last_error=?2, gone_at=CASE WHEN ?3 THEN ?4 ELSE gone_at END WHERE endpoint=?1",
+            params![endpoint, error, gone, t],
+        )?;
+    }
+    Ok(())
+}
+
+// ---------- Sitzungen ----------
+pub fn create_session(c: &Connection) -> rusqlite::Result<String> {
+    let id = random_id(32);
+    let t = now();
+    c.execute("INSERT INTO sessions(id_hash,created_at,expires_at) VALUES(?1,?2,?3)", params![hash(&id), t, t + 90 * 86400])?;
+    c.execute("DELETE FROM sessions WHERE expires_at<?1", [t])?;
+    Ok(id)
+}
+pub fn session_valid(c: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(c.query_row("SELECT 1 FROM sessions WHERE id_hash=?1 AND expires_at>?2", params![hash(id), now()], |_| Ok(())).optional()?.is_some())
+}
+pub fn delete_session(c: &Connection, id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM sessions WHERE id_hash=?1", [hash(id)])
+}
