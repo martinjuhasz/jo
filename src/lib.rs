@@ -99,6 +99,7 @@ pub fn router(st: St) -> Router {
         .route("/api/app/messages/{id}/answer", post(app_api::answer))
         .route("/api/app/push/subscribe", post(app_api::subscribe))
         .route("/api/app/push/test", post(app_api::push_test))
+        .route("/api/app/push/devices", patch(app_api::rename_device).delete(app_api::delete_device))
         .route("/api/app/streams", post(app_api::create_stream))
         .route("/api/app/streams/{id}", patch(app_api::update_stream).delete(app_api::delete_stream))
         .route("/api/app/senders", post(app_api::create_sender))

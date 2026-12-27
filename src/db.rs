@@ -489,10 +489,18 @@ pub struct Sub {
 pub fn upsert_sub(c: &Connection, endpoint: &str, p256dh: &str, auth: &str, label: &str) -> rusqlite::Result<()> {
     c.execute(
         "INSERT INTO push_subscriptions(endpoint,p256dh,auth,label,created_at,seen_at) VALUES(?1,?2,?3,?4,?5,?5)
-         ON CONFLICT(endpoint) DO UPDATE SET p256dh=?2, auth=?3, label=?4, seen_at=?5, gone_at=NULL",
+         ON CONFLICT(endpoint) DO UPDATE SET p256dh=?2, auth=?3, label=CASE WHEN push_subscriptions.label='' THEN ?4 ELSE push_subscriptions.label END, seen_at=?5, gone_at=NULL",
         params![endpoint, p256dh, auth, label, now()],
     )?;
     Ok(())
+}
+
+pub fn rename_sub(c: &Connection, endpoint: &str, label: &str) -> rusqlite::Result<usize> {
+    c.execute("UPDATE push_subscriptions SET label=?2 WHERE endpoint=?1", params![endpoint, label])
+}
+
+pub fn delete_sub(c: &Connection, endpoint: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM push_subscriptions WHERE endpoint=?1", [endpoint])
 }
 
 pub fn subs(c: &Connection, include_gone: bool) -> rusqlite::Result<Vec<Sub>> {

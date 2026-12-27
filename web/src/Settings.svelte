@@ -19,6 +19,11 @@
   const modes = { laut: 'Laut', leise: 'Leise', aus: 'Aus' };
   const palette = ['#ff8577', '#9d8cff', '#ffc857', '#6ee7b7', '#5cc8ff', '#f497da', '#ffa36c', '#a3e635'];
 
+  // Gerät-Verwaltung (Push-Empfänger)
+  let editingDevice = $state(null);
+  let deviceLabel = $state('');
+  let confirmDeleteDevice = $state(null);
+
   // Stream-Verwaltung
   let editingStream = $state(null);
   let streamForm = $state({ id: '', name: '', push: 'laut', color: '#9d8cff' });
@@ -192,6 +197,56 @@
     } catch {}
   }
 
+  function startEditDevice(d) {
+    message = '';
+    confirmDeleteDevice = null;
+    if (editingDevice === d.endpoint) {
+      editingDevice = null;
+      return;
+    }
+    editingDevice = d.endpoint;
+    deviceLabel = d.label || (d.endpoint === mine ? 'Dieses Gerät' : '');
+  }
+
+  async function saveDevice(e) {
+    e.preventDefault();
+    if (!editingDevice) return;
+    busy = true;
+    message = '';
+    try {
+      const r = await api('/api/app/push/devices', { method: 'PATCH', body: { endpoint: editingDevice, label: deviceLabel } });
+      app.data.devices = r.devices;
+      editingDevice = null;
+    } catch (err) {
+      message = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+    }
+    busy = false;
+  }
+
+  async function removeDevice(endpoint) {
+    if (confirmDeleteDevice !== endpoint) {
+      confirmDeleteDevice = endpoint;
+      return;
+    }
+    busy = true;
+    message = '';
+    try {
+      if (endpoint === mine && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = reg && (await reg.pushManager.getSubscription());
+        if (sub && sub.endpoint === endpoint) await sub.unsubscribe().catch(() => {});
+        mine = null;
+      }
+      const r = await api('/api/app/push/devices', { method: 'DELETE', body: { endpoint } });
+      app.data.devices = r.devices;
+      confirmDeleteDevice = null;
+      editingDevice = null;
+    } catch (err) {
+      message = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+    }
+    busy = false;
+  }
+
   async function logout() {
     await api('/auth/logout', { method: 'POST' }).catch(() => {});
     try {
@@ -213,9 +268,9 @@
     <div class="pad"><button class="pill primary" onclick={enable} disabled={busy || !app.data}>Push auf diesem Gerät einschalten</button></div>
   {/if}
   {#each devices as d (d.endpoint)}
-    <div class="line">
+    <button class="line btn-line" onclick={() => startEditDevice(d)}>
       <div class="two">
-        <strong>{d.endpoint === mine ? 'Dieses Gerät' : d.label || 'Gerät'}</strong>
+        <strong>{d.label || (d.endpoint === mine ? 'Dieses Gerät' : 'Gerät')}{#if d.label && d.endpoint === mine} <span class="small muted">· dieses Gerät</span>{/if}</strong>
         {#if d.gone_at}
           <span class="small bad">Anmeldung abgelaufen. Jo dort öffnen, dann erneuert sie sich.</span>
         {:else if d.last_error}
@@ -225,7 +280,18 @@
         {/if}
       </div>
       <span class={['dot', { off: d.gone_at || d.last_error }]} role="img" aria-label={d.gone_at || d.last_error ? 'gestört' : 'aktiv'}></span>
-    </div>
+    </button>
+    {#if editingDevice === d.endpoint}
+      <form class="form" onsubmit={saveDevice}>
+        <label class="fld"><span>Name</span><input type="text" bind:value={deviceLabel} required maxlength="60" placeholder="z. B. Martins iPhone 16" /></label>
+        <div class="btns">
+          <button class="pill primary slim" type="submit" disabled={busy}>Speichern</button>
+          <button class="pill slim danger" type="button" disabled={busy} onclick={() => removeDevice(d.endpoint)}>
+            {confirmDeleteDevice === d.endpoint ? 'Wirklich löschen?' : 'Löschen'}
+          </button>
+        </div>
+      </form>
+    {/if}
   {/each}
   {#if active.length}
     <div class="pad"><button class="pill" onclick={test} disabled={busy}>Test-Push an alle Geräte</button></div>

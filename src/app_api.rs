@@ -200,6 +200,39 @@ pub async fn push_test(State(st): State<St>, headers: HeaderMap) -> Result<Json<
     Ok(Json(json!({ "delivered": ok, "devices": devices })))
 }
 
+#[derive(Deserialize)]
+pub struct RenameDeviceBody {
+    endpoint: String,
+    label: String,
+}
+
+pub async fn rename_device(State(st): State<St>, headers: HeaderMap, Json(b): Json<RenameDeviceBody>) -> Result<Json<Value>, ApiError> {
+    guard(&st, &headers, true)?;
+    let label: String = b.label.trim().chars().take(60).collect();
+    if label.is_empty() {
+        return Err(ApiError::bad("Gerätename darf nicht leer sein"));
+    }
+    let c = st.db.lock().unwrap();
+    if db::rename_sub(&c, &b.endpoint, &label)? == 0 {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Gerät nicht gefunden"));
+    }
+    Ok(Json(json!({ "devices": db::subs(&c, true)? })))
+}
+
+#[derive(Deserialize)]
+pub struct DeleteDeviceBody {
+    endpoint: String,
+}
+
+pub async fn delete_device(State(st): State<St>, headers: HeaderMap, Json(b): Json<DeleteDeviceBody>) -> Result<Json<Value>, ApiError> {
+    guard(&st, &headers, true)?;
+    let c = st.db.lock().unwrap();
+    if db::delete_sub(&c, &b.endpoint)? == 0 {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Gerät nicht gefunden"));
+    }
+    Ok(Json(json!({ "devices": db::subs(&c, true)? })))
+}
+
 // ---------- Streams verwalten ----------
 fn valid_stream_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')

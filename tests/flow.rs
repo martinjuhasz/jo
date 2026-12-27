@@ -458,3 +458,69 @@ async fn manage_streams_and_senders_via_app_api() {
     assert_eq!(rev.status().as_u16(), 204);
     assert_eq!(post(&s, &tok, &[("stream", "smarthome"), ("title", "Noch eins")], "").await.0, 401);
 }
+
+#[tokio::test]
+async fn manage_push_devices_rename_and_delete() {
+    let s = start(&temp_dir("devices")).await;
+    let ep = "https://web.push.apple.com/test-endpoint-1";
+
+    // Anmelden mit Standard-Label.
+    let sub = http()
+        .post(format!("{}/api/app/push/subscribe", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "endpoint": ep, "keys": { "p256dh": "k1", "auth": "a1" }, "label": "iPhone" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sub.status().as_u16(), 204);
+
+    // Umbenennen.
+    let ren = http()
+        .patch(format!("{}/api/app/push/devices", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "endpoint": ep, "label": "Martins iPhone 16" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ren.status().as_u16(), 200);
+    let body: Value = ren.json().await.unwrap();
+    assert_eq!(body["devices"][0]["label"], "Martins iPhone 16");
+
+    // Erneutes syncPush darf den eigenen Namen nicht überschreiben.
+    let resub = http()
+        .post(format!("{}/api/app/push/subscribe", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "endpoint": ep, "keys": { "p256dh": "k2", "auth": "a2" }, "label": "iPhone" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resub.status().as_u16(), 204);
+    let state: Value = http().get(format!("{}/api/app/state", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
+    assert_eq!(state["devices"][0]["label"], "Martins iPhone 16");
+
+    // Löschen entfernt das Gerät.
+    let del = http()
+        .delete(format!("{}/api/app/push/devices", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "endpoint": ep }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status().as_u16(), 200);
+    assert_eq!(del.json::<Value>().await.unwrap()["devices"], json!([]));
+
+    // Unbekanntes Gerät -> 404.
+    let miss = http()
+        .delete(format!("{}/api/app/push/devices", s.base))
+        .header("cookie", &s.cookie)
+        .header("x-jo", "1")
+        .json(&json!({ "endpoint": ep }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(miss.status().as_u16(), 404);
+}
