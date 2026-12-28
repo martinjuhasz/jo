@@ -44,7 +44,7 @@ One user, one container, one SQLite file.
 - **Streams** with their own colour and push level (loud, silent, off)
 - **Sender tokens** limited to the streams you choose, revocable at any time
 - **Images**, Markdown, links, priorities, deadlines, and keys that update instead of duplicate
-- **Grafana** alerting webhooks, including automatic resolve
+- **Incoming webhooks** from other services with a configurable mapping, templates for Grafana and iosbackup
 - **OIDC login** with PKCE
 
 ## Install
@@ -147,9 +147,51 @@ All use the same token and only reach the sender's own messages.
 | `PUT /api/v1/messages/{id}/image` | attach an image to an open message |
 | `POST /api/v1/messages/{id}/resolve` | mark as resolved |
 | `DELETE /api/v1/messages/{id}` | withdraw |
-| `POST /api/v1/grafana?stream=server` | contact point for Grafana alerting webhooks |
+| `POST /api/v1/grafana?stream=server` | Grafana alerting webhooks with the built-in template, no mapping needed |
+| `POST /api/v1/hooks` | incoming webhook with your own mapping; see below |
 
-### Webhooks
+### Incoming webhooks
+
+Services that send their own fixed JSON can post straight to Jo. Add a mapping to
+the sender under *Einstellungen* (templates for **Grafana** and
+[**iosbackup**](https://github.com/razeencheng/iosbackup) are included) and use
+one of these addresses:
+
+- `POST /api/v1/hooks` with the usual `Authorization: Bearer …` header
+- `POST /api/v1/hooks/<token>` for services that cannot send headers. The token
+  may then show up in proxy logs, so give the service its own sender.
+
+```json
+{
+  "key": "backup-{device.id}",
+  "title": "{title|'Backup'}",
+  "text": "{message}",
+  "event": "{type}",
+  "rules": {
+    "failed": { "do": "send", "priority": "high" },
+    "success": { "do": "resolve" },
+    "*": { "do": "ignore" }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `title` | required; like `key`, `text`, `link` and `value` a template |
+| `stream` | fixed stream; default is the sender's first one |
+| `priority` | `low`, `normal`, `high`, or `{"from": "{severity}", "map": {"critical": "high"}}` |
+| `items` | path to a list; every entry becomes its own message and placeholders refer to it |
+| `event`, `rules` | picks a rule by value, ignoring case; `*` matches the rest, no match means ignore |
+
+`do` is `send`, `resolve` (closes the open message with the same `key`) or
+`ignore`. A rule can override `key`, `title`, `text`, `link`, `value` and
+`priority`. Updating an open message only pushes again when it becomes `high`.
+
+Placeholders: `{a.b}` nested field, `{a|b|'text'}` first one that is not empty,
+`{a.*}` first simple value, `{a}` on an object lists all its fields. There are no
+loops or calculations; use a tool like n8n or Node-RED for those.
+
+### Answer webhooks
 
 A sender may only call URLs that start with a prefix you approved:
 

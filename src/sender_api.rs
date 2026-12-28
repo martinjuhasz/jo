@@ -19,6 +19,10 @@ pub fn authenticate(st: &St, headers: &HeaderMap) -> Result<db::Sender, ApiError
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Token fehlt (Authorization: Bearer …)"))?;
+    sender_for(st, token)
+}
+
+pub fn sender_for(st: &St, token: &str) -> Result<db::Sender, ApiError> {
     let c = st.db.lock().unwrap();
     db::sender_by_token(&c, token.trim())?.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Token unbekannt oder widerrufen"))
 }

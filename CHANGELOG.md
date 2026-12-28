@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Incoming webhooks with a configurable mapping per sender, templates for Grafana and iosbackup
+- `/api/v1/grafana` now uses the Grafana template: the text lists all labels, and a message that becomes `high` pushes again
+
 ## 0.2.7
 
 First public release.

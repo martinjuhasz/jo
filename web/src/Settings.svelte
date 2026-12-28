@@ -33,10 +33,12 @@
   // Absender-Verwaltung
   let addingSender = $state(false);
   let editingSender = $state(null);
-  let senderForm = $state({ name: '', streams: [], hooksText: '' });
+  let senderForm = $state({ name: '', streams: [], hooksText: '', inbound: '' });
+  let presets = $state([]);
   let senderError = $state('');
   let createdToken = $state('');
-  let copied = $state(false);
+  let createdUrl = $state('');
+  let copied = $state('');
   let confirmRevoke = $state(null);
 
   async function enable() {
@@ -123,7 +125,8 @@
     senderError = '';
     createdToken = '';
     addingSender = !addingSender;
-    senderForm = { name: '', streams: streams.length ? [streams[0].id] : [], hooksText: '' };
+    senderForm = { name: '', streams: streams.length ? [streams[0].id] : [], hooksText: '', inbound: '' };
+    loadPresets();
   }
 
   function startEditSender(s) {
@@ -135,7 +138,12 @@
       return;
     }
     editingSender = s.id;
-    senderForm = { name: s.name, streams: [...s.streams], hooksText: (s.hooks || []).join('\n') };
+    senderForm = { name: s.name, streams: [...s.streams], hooksText: (s.hooks || []).join('\n'), inbound: s.inbound || '' };
+    loadPresets();
+  }
+
+  async function loadPresets() {
+    if (!presets.length) presets = await api('/api/app/presets').catch(() => []);
   }
 
   function toggleStream(id) {
@@ -157,12 +165,13 @@
     try {
       const hooks = parseHooks(senderForm.hooksText);
       if (addingSender) {
-        const r = await api('/api/app/senders', { method: 'POST', body: { name: senderForm.name, streams: senderForm.streams, hooks } });
+        const r = await api('/api/app/senders', { method: 'POST', body: { name: senderForm.name, streams: senderForm.streams, hooks, inbound: senderForm.inbound } });
         createdToken = r.token;
-        copied = false;
+        createdUrl = r.sender.inbound ? `${location.origin}/api/v1/hooks/${r.token}` : '';
+        copied = '';
         addingSender = false;
       } else if (editingSender !== null) {
-        await api(`/api/app/senders/${editingSender}`, { method: 'PATCH', body: { streams: senderForm.streams, hooks } });
+        await api(`/api/app/senders/${editingSender}`, { method: 'PATCH', body: { streams: senderForm.streams, hooks, inbound: senderForm.inbound } });
         editingSender = null;
       }
       await refresh();
@@ -190,10 +199,10 @@
     busy = false;
   }
 
-  async function copyToken() {
+  async function copy(text) {
     try {
-      await navigator.clipboard.writeText(createdToken);
-      copied = true;
+      await navigator.clipboard.writeText(text);
+      copied = text;
     } catch {}
   }
 
@@ -255,6 +264,31 @@
     location.href = '/';
   }
 </script>
+
+{#snippet inboundField()}
+  <div class="fld">
+    <span>Webhook-Eingang (optional, Zuordnung als JSON)</span>
+    {#if presets.length}
+      <div class="checks">
+        {#each presets as p (p.name)}
+          <button type="button" class={['chk', { on: senderForm.inbound === p.mapping }]} onclick={() => (senderForm.inbound = p.mapping)}>Vorlage {p.name}</button>
+        {/each}
+      </div>
+    {/if}
+    <textarea
+      class="code"
+      rows={senderForm.inbound ? 12 : 2}
+      bind:value={senderForm.inbound}
+      aria-label="Zuordnung für den Webhook-Eingang"
+      autocapitalize="off"
+      autocomplete="off"
+      spellcheck="false"
+    ></textarea>
+    {#if senderForm.inbound}
+      <span>Adresse: <span class="addr">{location.origin}/api/v1/hooks/&lt;Token&gt;</span></span>
+    {/if}
+  </div>
+{/snippet}
 
 <h1>Einstellungen</h1>
 
@@ -361,8 +395,15 @@
   <div class="token-box" role="status">
     <strong>Neues Token — wird nur jetzt angezeigt:</strong>
     <code>{createdToken}</code>
+    {#if createdUrl}
+      <strong>Adresse für den Webhook, enthält das Token:</strong>
+      <code>{createdUrl}</code>
+    {/if}
     <div class="btns">
-      <button class="pill primary slim" onclick={copyToken}><Icon name="copy" size={15} />{copied ? 'Kopiert' : 'Kopieren'}</button>
+      <button class="pill primary slim" onclick={() => copy(createdToken)}><Icon name="copy" size={15} />{copied === createdToken ? 'Kopiert' : 'Kopieren'}</button>
+      {#if createdUrl}
+        <button class="pill slim" onclick={() => copy(createdUrl)}>{copied === createdUrl ? 'Kopiert' : 'Adresse kopieren'}</button>
+      {/if}
       <button class="pill slim" onclick={() => (createdToken = '')}>Ausblenden</button>
     </div>
   </div>
@@ -385,6 +426,7 @@
         <span>Erlaubte Webhook-Präfixe (optional, eine URL pro Zeile)</span>
         <textarea rows="2" bind:value={senderForm.hooksText} placeholder="http://nodered:1880/hooks/"></textarea>
       </label>
+      {@render inboundField()}
       <div class="btns">
         <button class="pill primary slim" type="submit" disabled={busy || !senderForm.streams.length}>Anlegen</button>
         <button class="pill slim" type="button" onclick={() => (addingSender = false)}>Abbrechen</button>
@@ -418,6 +460,7 @@
           <span>Erlaubte Webhook-Präfixe (eine URL pro Zeile)</span>
           <textarea rows="2" bind:value={senderForm.hooksText} placeholder="http://nodered:1880/hooks/"></textarea>
         </label>
+        {@render inboundField()}
         <div class="btns">
           <button class="pill primary slim" type="submit" disabled={busy || !senderForm.streams.length}>Speichern</button>
           <button class="pill slim danger" type="button" disabled={busy} onclick={() => revoke(s.id)}>
@@ -570,6 +613,14 @@
     color: var(--fg);
     font-weight: 500;
   }
+  .fld .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre;
+    overflow-x: auto;
+  }
+  .addr {
+    overflow-wrap: anywhere;
+  }
   .seg {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -631,6 +682,7 @@
   }
   .btns {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .token-box {

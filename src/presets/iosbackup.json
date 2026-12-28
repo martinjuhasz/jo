@@ -1,0 +1,14 @@
+{
+  "key": "iosbackup-{device_udid}",
+  "title": "{title}",
+  "text": "{content}",
+  "event": "{type}",
+  "rules": {
+    "backup_failed": { "do": "send", "priority": "high" },
+    "backup_check_attention": { "do": "send" },
+    "backup_history_attention": { "do": "send", "key": "iosbackup-history-{device_udid}" },
+    "system_error": { "do": "send", "priority": "high", "key": "iosbackup-system-{device_udid}" },
+    "backup_success": { "do": "resolve" },
+    "*": { "do": "ignore" }
+  }
+}

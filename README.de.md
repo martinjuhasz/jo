@@ -4,7 +4,7 @@
 
 Posteingang für alles, was Server und Agenten melden oder fragen. Eine PWA für einen Nutzer, ein Container, SQLite.
 
-Funktionen: Streams, Posteingang, Verlauf, alle Antwortarten, Warten auf die Antwort (`?wait=…`), asynchroner Webhook-Rückkanal, Bildanhänge, Ändern offener Meldungen, Grafana-Adapter, Web Push, Absender-Token, Verwaltung in der Oberfläche und Anmeldung über OIDC.
+Funktionen: Streams, Posteingang, Verlauf, alle Antwortarten, Warten auf die Antwort (`?wait=…`), asynchroner Webhook-Rückkanal, Bildanhänge, Ändern offener Meldungen, konfigurierbarer Webhook-Eingang mit Vorlagen für Grafana und iosbackup, Web Push, Absender-Token, Verwaltung in der Oberfläche und Anmeldung über OIDC.
 
 ## Senden
 
@@ -56,7 +56,34 @@ Felder als Formular, Multipart oder als JSON. Weitere Aufrufe, alle mit demselbe
 - `PUT /api/v1/messages/{id}/image` hängt ein Bild an eine offene Meldung an
 - `POST /api/v1/messages/{id}/resolve` meldet erledigt
 - `DELETE /api/v1/messages/{id}` zieht zurück
-- `POST /api/v1/grafana?stream=server` nimmt Grafana-Alerting-Webhooks an (`firing` → anlegen/aktualisieren per `fingerprint`, `resolved` → automatisch erledigen)
+- `POST /api/v1/grafana?stream=server` nimmt ohne Einrichtung Grafana-Alerting-Webhooks an (`firing` → anlegen/aktualisieren per `fingerprint`, `resolved` → automatisch erledigen)
+- `POST /api/v1/hooks` nimmt fremde Webhooks mit eigener Zuordnung an
+
+## Webhook-Eingang
+
+Dienste mit festem JSON-Format können direkt an Jo senden. Die Zuordnung steht als JSON am Absender (**Einstellungen → Absender**, mit Vorlagen für Grafana und iosbackup). Adressen: `POST /api/v1/hooks` mit `Authorization: Bearer …` oder `POST /api/v1/hooks/<token>` für Dienste ohne eigene Header. Im zweiten Fall kann das Token in Proxy-Logs landen, deshalb je Dienst einen eigenen Absender anlegen.
+
+```json
+{
+  "key": "backup-{device.id}",
+  "title": "{title|'Backup'}",
+  "text": "{message}",
+  "event": "{type}",
+  "rules": {
+    "failed": { "do": "send", "priority": "high" },
+    "success": { "do": "resolve" },
+    "*": { "do": "ignore" }
+  }
+}
+```
+
+- **Felder:** `title` ist Pflicht. `key`, `text`, `link` und `value` sind ebenfalls Vorlagen, `stream` ist ein fester Name (Standard: erster Stream des Absenders).
+- **`priority`:** `low`, `normal`, `high` oder `{"from": "{severity}", "map": {"critical": "high"}}`.
+- **`items`:** Pfad zu einer Liste; jeder Eintrag wird eine eigene Meldung, Platzhalter beziehen sich auf ihn.
+- **`event` und `rules`:** wählen die Regel nach Wert, `*` gilt für den Rest, ohne Treffer wird ignoriert. `do` ist `send`, `resolve` (schließt die offene Meldung mit gleichem `key`) oder `ignore`. Eine Regel darf die Felder außer `stream` überschreiben.
+- **Platzhalter:** `{a.b}` verschachteltes Feld, `{a|b|'Text'}` erster nicht leerer Wert, `{a.*}` erster einfacher Wert, `{a}` listet bei einem Objekt alle Felder auf.
+
+Eine offene Meldung löst beim Aktualisieren nur dann erneut Push aus, wenn sie auf `high` steigt.
 
 ## Absender
 

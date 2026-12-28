@@ -1,0 +1,17 @@
+{
+  "items": "alerts",
+  "key": "grafana:{fingerprint|labels.alertname}",
+  "title": "{annotations.summary|labels.alertname|'Grafana-Alarm'}",
+  "text": "{annotations.description}\n\n{labels}",
+  "link": "{generatorURL}",
+  "value": "{values.*|labels.severity}",
+  "priority": {
+    "from": "{labels.severity}",
+    "map": { "critical": "high", "error": "high", "page": "high", "info": "low", "low": "low" }
+  },
+  "event": "{status}",
+  "rules": {
+    "resolved": { "do": "resolve" },
+    "*": { "do": "send" }
+  }
+}

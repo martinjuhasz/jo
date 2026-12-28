@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS streams(
   color TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS senders(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-  streams TEXT NOT NULL, hooks TEXT NOT NULL DEFAULT '[]',
+  streams TEXT NOT NULL, hooks TEXT NOT NULL DEFAULT '[]', inbound TEXT,
   created_at INTEGER NOT NULL, revoked_at INTEGER, last_used_at INTEGER);
 CREATE TABLE IF NOT EXISTS messages(
   id TEXT PRIMARY KEY, stream TEXT NOT NULL, sender_id INTEGER NOT NULL, key TEXT,
@@ -64,6 +64,7 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     ensure_column(&c, "messages", "webhook", "TEXT")?;
     ensure_column(&c, "messages", "webhook_secret", "TEXT")?;
     ensure_column(&c, "messages", "image_mime", "TEXT")?;
+    ensure_column(&c, "senders", "inbound", "TEXT")?;
     let n: i64 = c.query_row("SELECT count(*) FROM streams", [], |r| r.get(0))?;
     if n == 0 {
         for (i, (id, push, color)) in [
@@ -143,6 +144,8 @@ pub struct SenderInfo {
     pub name: String,
     pub streams: Vec<String>,
     pub hooks: Vec<String>,
+    /// Zuordnung für den Webhook-Eingang, so wie eingegeben (JSON).
+    pub inbound: Option<String>,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
     pub last_used_at: Option<i64>,
@@ -213,13 +216,21 @@ pub fn sender_by_token(c: &Connection, token: &str) -> rusqlite::Result<Option<S
     Ok(s)
 }
 
+pub fn inbound(c: &Connection, sender_id: i64) -> rusqlite::Result<Option<String>> {
+    c.query_row("SELECT inbound FROM senders WHERE id=?1", [sender_id], |r| r.get(0))
+}
+
+pub fn set_inbound(c: &Connection, sender_id: i64, mapping: Option<&str>) -> rusqlite::Result<usize> {
+    c.execute("UPDATE senders SET inbound=?2 WHERE id=?1", params![sender_id, mapping])
+}
+
 pub fn list_senders(c: &Connection) -> rusqlite::Result<Vec<(String, String, bool)>> {
     let mut q = c.prepare("SELECT name,streams,revoked_at IS NOT NULL FROM senders ORDER BY id")?;
     q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
 }
 
 pub fn list_senders_full(c: &Connection) -> rusqlite::Result<Vec<SenderInfo>> {
-    let mut q = c.prepare("SELECT id,name,streams,hooks,created_at,revoked_at,last_used_at FROM senders ORDER BY id DESC")?;
+    let mut q = c.prepare("SELECT id,name,streams,hooks,created_at,revoked_at,last_used_at,inbound FROM senders ORDER BY id DESC")?;
     q.query_map([], |r| {
         let streams: String = r.get(2)?;
         let hooks: String = r.get(3)?;
@@ -231,6 +242,7 @@ pub fn list_senders_full(c: &Connection) -> rusqlite::Result<Vec<SenderInfo>> {
             created_at: r.get(4)?,
             revoked_at: r.get(5)?,
             last_used_at: r.get(6)?,
+            inbound: r.get(7)?,
         })
     })?
     .collect()

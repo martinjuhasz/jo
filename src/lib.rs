@@ -3,8 +3,8 @@ pub mod app_api;
 pub mod assets;
 pub mod auth;
 pub mod db;
-pub mod grafana;
 pub mod images;
+pub mod inbound;
 pub mod push;
 pub mod sender_api;
 pub mod webhook;
@@ -91,7 +91,9 @@ pub fn router(st: St) -> Router {
         .route("/api/v1/messages/{id}", get(sender_api::read).patch(sender_api::update).delete(sender_api::withdraw))
         .route("/api/v1/messages/{id}/resolve", post(sender_api::resolve))
         .route("/api/v1/messages/{id}/image", put(sender_api::upload_image))
-        .route("/api/v1/grafana", post(grafana::ingest))
+        .route("/api/v1/grafana", post(inbound::grafana))
+        .route("/api/v1/hooks", post(inbound::ingest))
+        .route("/api/v1/hooks/{token}", post(inbound::ingest_with_token))
         .route("/api/app/state", get(app_api::state))
         .route("/api/app/history", get(app_api::history))
         .route("/api/app/messages/{id}", get(app_api::message))
@@ -102,6 +104,7 @@ pub fn router(st: St) -> Router {
         .route("/api/app/push/devices", patch(app_api::rename_device).delete(app_api::delete_device))
         .route("/api/app/streams", post(app_api::create_stream))
         .route("/api/app/streams/{id}", patch(app_api::update_stream).delete(app_api::delete_stream))
+        .route("/api/app/presets", get(app_api::presets))
         .route("/api/app/senders", post(app_api::create_sender))
         .route("/api/app/senders/{id}", patch(app_api::update_sender))
         .route("/api/app/senders/{id}/revoke", post(app_api::revoke_sender))

@@ -1,5 +1,5 @@
 //! Schnittstelle der Oberfläche: Posteingang, Verlauf, Bilder, Antworten, Push, Streams und Absender verwalten.
-use crate::{ApiError, St, auth, db, images, push, webhook};
+use crate::{ApiError, St, auth, db, images, inbound, push, webhook};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -324,12 +324,19 @@ pub async fn delete_stream(State(st): State<St>, Path(id): Path<String>, headers
 }
 
 // ---------- Absender verwalten ----------
+pub async fn presets(State(st): State<St>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+    guard(&st, &headers, false)?;
+    Ok(Json(inbound::PRESETS.iter().map(|(name, mapping)| json!({ "name": name, "mapping": mapping.trim() })).collect()))
+}
+
 #[derive(Deserialize)]
 pub struct CreateSenderBody {
     name: String,
     streams: Vec<String>,
     #[serde(default)]
     hooks: Vec<String>,
+    /// Zuordnung für den Webhook-Eingang. Fehlt sie, bleibt sie unverändert; leer schaltet den Eingang ab.
+    inbound: Option<String>,
 }
 
 pub async fn create_sender(State(st): State<St>, headers: HeaderMap, Json(b): Json<CreateSenderBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
@@ -340,7 +347,14 @@ pub async fn create_sender(State(st): State<St>, headers: HeaderMap, Json(b): Js
     }
     let hooks: Vec<String> = b.hooks.into_iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
     let c = st.db.lock().unwrap();
+    let mapping = b.inbound.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    if let Some(m) = mapping {
+        inbound::Mapping::parse(m, &b.streams).map_err(ApiError::bad)?;
+    }
     let (id, token) = db::create_sender(&c, name, &b.streams, &hooks).map_err(ApiError::bad)?;
+    if mapping.is_some() {
+        db::set_inbound(&c, id, mapping)?;
+    }
     let sender = db::list_senders_full(&c)?.into_iter().find(|s| s.id == id);
     Ok((StatusCode::CREATED, Json(json!({ "sender": sender, "token": token }))))
 }
@@ -350,15 +364,29 @@ pub struct UpdateSenderBody {
     streams: Vec<String>,
     #[serde(default)]
     hooks: Vec<String>,
+    /// Zuordnung für den Webhook-Eingang. Fehlt sie, bleibt sie unverändert; leer schaltet den Eingang ab.
+    inbound: Option<String>,
 }
 
 pub async fn update_sender(State(st): State<St>, Path(id): Path<i64>, headers: HeaderMap, Json(b): Json<UpdateSenderBody>) -> Result<Json<db::SenderInfo>, ApiError> {
     guard(&st, &headers, true)?;
     let hooks: Vec<String> = b.hooks.into_iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
     let c = st.db.lock().unwrap();
-    let s = db::update_sender(&c, id, &b.streams, &hooks)
+    // Auch eine unveränderte Zuordnung muss zu den neuen Streams passen.
+    let mapping = match &b.inbound {
+        Some(m) => Some(m.trim().to_string()).filter(|m| !m.is_empty()),
+        None => db::list_senders_full(&c)?.into_iter().find(|s| s.id == id).and_then(|s| s.inbound),
+    };
+    if let Some(m) = &mapping {
+        inbound::Mapping::parse(m, &b.streams).map_err(ApiError::bad)?;
+    }
+    let mut s = db::update_sender(&c, id, &b.streams, &hooks)
         .map_err(ApiError::bad)?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Absender nicht gefunden"))?;
+    if b.inbound.is_some() {
+        db::set_inbound(&c, id, mapping.as_deref())?;
+        s.inbound = mapping;
+    }
     Ok(Json(s))
 }
 

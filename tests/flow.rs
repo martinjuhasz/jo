@@ -524,3 +524,97 @@ async fn manage_push_devices_rename_and_delete() {
         .unwrap();
     assert_eq!(miss.status().as_u16(), 404);
 }
+
+async fn hook(s: &Srv, token: &str, body: &Value) -> (u16, Value) {
+    let r = http().post(format!("{}/api/v1/hooks/{token}", s.base)).json(body).send().await.unwrap();
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+async fn app(s: &Srv, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
+    let r = http().request(method, format!("{}/api/app/{path}", s.base)).header("cookie", &s.cookie).header("x-jo", "1").json(&body).send().await.unwrap();
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+async fn preset(s: &Srv, name: &str) -> String {
+    let (_, list) = app(s, reqwest::Method::GET, "presets", json!({})).await;
+    list.as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["mapping"].as_str().unwrap().to_string()
+}
+
+async fn inbox(s: &Srv) -> Vec<Value> {
+    app(s, reqwest::Method::GET, "state", json!({})).await.1["messages"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn inbound_iosbackup_reports_failure_and_resolves_on_success() {
+    use reqwest::Method;
+    let s = start(&temp_dir("iosbackup")).await;
+    let mapping = preset(&s, "iosbackup").await;
+    let (code, made) = app(&s, Method::POST, "senders", json!({ "name": "iosbackup", "streams": ["backups"], "inbound": mapping })).await;
+    assert_eq!(code, 201);
+    let token = made["token"].as_str().unwrap();
+    let event = |kind: &str, device: &str| json!({ "type": kind, "level": "error", "title": format!("Event {kind}"), "content": "no space", "device_name": "Test", "device_udid": device, "timestamp": "2026-10-06T12:34:56+08:00" });
+
+    assert_eq!(hook(&s, token, &event("backup_start", "A")).await, (200, json!({ "created": 0, "updated": 0, "resolved": 0, "ignored": 1 })));
+    assert_eq!(hook(&s, token, &event("backup_failed", "A")).await.1["created"], 1);
+    assert_eq!(hook(&s, token, &event("backup_failed", "A")).await.1["updated"], 1);
+    assert_eq!(hook(&s, token, &event("backup_failed", "B")).await.1["created"], 1);
+    assert_eq!(hook(&s, token, &event("backup_success", "A")).await.1["resolved"], 1);
+    let open = inbox(&s).await;
+    assert_eq!(open.len(), 1, "nur Gerät B ist noch offen");
+    assert_eq!((&open[0]["title"], &open[0]["body"], &open[0]["priority"], &open[0]["stream"]), (&json!("Event backup_failed"), &json!("no space"), &json!("high"), &json!("backups")));
+
+    // Token im Kopf geht auch, falsche oder widerrufene Token nicht.
+    let r = http().post(format!("{}/api/v1/hooks", s.base)).bearer_auth(token).json(&event("backup_success", "B")).send().await.unwrap();
+    assert_eq!(r.json::<Value>().await.unwrap()["resolved"], 1);
+    assert_eq!(hook(&s, "jo_gibtsnicht", &event("backup_failed", "A")).await.0, 401);
+    db::revoke_sender(&s.st.db.lock().unwrap(), "iosbackup").unwrap();
+    assert_eq!(hook(&s, token, &event("backup_failed", "A")).await.0, 401);
+}
+
+#[tokio::test]
+async fn inbound_grafana_mapping_handles_several_alerts() {
+    use reqwest::Method;
+    let s = start(&temp_dir("inbound-grafana")).await;
+    let mapping = preset(&s, "grafana").await;
+    let (_, made) = app(&s, Method::POST, "senders", json!({ "name": "grafana", "streams": ["server"], "inbound": mapping })).await;
+    let token = made["token"].as_str().unwrap();
+    let alert = |fp: &str, status: &str, severity: &str| json!({ "status": status, "fingerprint": fp, "labels": { "alertname": "DiskFull", "severity": severity }, "annotations": { "description": "Fast voll" }, "generatorURL": "javascript:alert(1)", "values": null });
+
+    let (_, r) = hook(&s, token, &json!({ "alerts": [alert("a", "firing", "warning"), alert("b", "firing", "CRITICAL")] })).await;
+    assert_eq!(r["created"], 2);
+    let open = inbox(&s).await;
+    let a = open.iter().find(|m| m["key"] == "grafana:a").unwrap();
+    assert_eq!((&a["title"], &a["priority"], &a["value"], &a["link"]), (&json!("DiskFull"), &json!("normal"), &json!("warning"), &Value::Null));
+    assert_eq!(a["body"], "Fast voll\n\n**alertname:** `DiskFull` · **severity:** `warning`");
+    assert_eq!(open.iter().find(|m| m["key"] == "grafana:b").unwrap()["priority"], "high");
+
+    let (_, r) = hook(&s, token, &json!({ "alerts": [alert("a", "resolved", "warning"), alert("b", "firing", "critical")] })).await;
+    assert_eq!((&r["resolved"], &r["updated"]), (&json!(1), &json!(1)));
+    assert_eq!(hook(&s, token, &json!({ "falsch": 1 })).await.0, 400, "Liste fehlt");
+}
+
+#[tokio::test]
+async fn inbound_mapping_is_managed_per_sender() {
+    use reqwest::Method;
+    let s = start(&temp_dir("inbound-manage")).await;
+    assert_eq!(http().get(format!("{}/api/app/presets", s.base)).send().await.unwrap().status().as_u16(), 401);
+    let bad = json!({ "name": "x", "streams": ["server"], "inbound": "{\"title\":\"{t\"}" });
+    assert_eq!(app(&s, Method::POST, "senders", bad).await.0, 400);
+    assert!(db::list_senders(&s.st.db.lock().unwrap()).unwrap().is_empty(), "ungültige Zuordnung legt keinen Absender an");
+
+    let (_, made) = app(&s, Method::POST, "senders", json!({ "name": "x", "streams": ["server"] })).await;
+    let (token, path) = (made["token"].as_str().unwrap(), format!("senders/{}", made["sender"]["id"]));
+    assert_eq!(hook(&s, token, &json!({ "t": "Hallo" })).await.0, 409, "kein Eingang eingerichtet");
+
+    let mapping = r#"{ "title": "{t}", "stream": "server" }"#;
+    assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["server"], "inbound": mapping })).await.1["inbound"], mapping);
+    assert_eq!(hook(&s, token, &json!({ "t": "Hallo" })).await.1["created"], 1);
+    assert_eq!(hook(&s, token, &json!({})).await.1["created"], 1);
+    assert_eq!(inbox(&s).await[0]["title"], "x", "ohne Titel steht der Absender da");
+
+    // Ohne Angabe bleibt die Zuordnung, sie muss aber zu den Streams passen; leer schaltet ab.
+    assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["server", "agents"] })).await.1["inbound"], mapping);
+    assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["agents"] })).await.0, 400);
+    assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["server"], "inbound": "" })).await.1["inbound"], Value::Null);
+    assert_eq!(hook(&s, token, &json!({ "t": "Hallo" })).await.0, 409);
+}
