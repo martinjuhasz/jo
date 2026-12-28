@@ -1,0 +1,13 @@
+services:
+  jo:
+    image: ghcr.io/martinjuhasz/jo:latest
+    restart: unless-stopped
+    environment:
+      JO_BASE_URL: https://jo.example.com
+      JO_OIDC_ISSUER: https://auth.example.com
+      JO_OIDC_CLIENT_ID: jo
+    volumes:
+      - ./data:/data
+    ports:
+      # Put a reverse proxy with HTTPS in front of this.
+      - "127.0.0.1:8080:8080"

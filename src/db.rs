@@ -69,7 +69,7 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
         for (i, (id, push, color)) in [
             ("server", "laut", "#ff8577"),
             ("agents", "laut", "#9d8cff"),
-            ("katzen", "leise", "#ffc857"),
+            ("kameras", "leise", "#ffc857"),
             ("backups", "leise", "#6ee7b7"),
             ("updates", "aus", "#5cc8ff"),
         ]

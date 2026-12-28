@@ -1,86 +1,171 @@
+<p align="center">
+  <img src="web/public/icon-192.png" alt="" width="96">
+</p>
+
 # Jo
 
-Posteingang für alles, was Server und Agenten melden oder fragen. Eine PWA für einen Nutzer, ein Container, SQLite.
+[![CI](https://github.com/martinjuhasz/jo/actions/workflows/ci.yml/badge.svg)](https://github.com/martinjuhasz/jo/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/martinjuhasz/jo)](https://github.com/martinjuhasz/jo/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Funktionen: Streams, Posteingang, Verlauf, alle Antwortarten, Warten auf die Antwort (`?wait=…`), asynchroner Webhook-Rückkanal, Bildanhänge, Ändern offener Meldungen, Grafana-Adapter, Web Push, Absender-Token, Verwaltung in der Oberfläche und Anmeldung über OIDC.
+**English** · [Deutsch](README.de.md)
 
-## Senden
+A self-hosted inbox for everything your servers and agents want to tell you, or
+**ask** you. Send a message with `curl`, get a push notification on your phone,
+tap an answer, and the waiting script carries on.
 
-```sh
-curl -H "Authorization: Bearer $JO_TOKEN" \
-  -d stream=agents -d title="Deploy fertig" \
-  https://jo.juhasz.io/api/v1/messages
-```
+One user, one container, one SQLite file.
 
-Frage stellen und bis zu fünf Minuten auf die Antwort warten:
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/inbox-light.png">
+    <img src="docs/images/inbox-dark.png" alt="Inbox with a question from an agent and a multiple-choice card" width="260">
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/question-light.png">
+    <img src="docs/images/question-dark.png" alt="A question with two buttons and details" width="260">
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/settings-light.png">
+    <img src="docs/images/settings-dark.png" alt="Settings with streams and senders" width="260">
+  </picture>
+</p>
 
-```sh
-curl -H "Authorization: Bearer $JO_TOKEN" \
-  -d stream=agents -d title="media-arr neu starten?" \
-  -d buttons="Nein,Neu starten!" -d expires_in=15m \
-  "https://jo.juhasz.io/api/v1/messages?wait=300"
-```
+> **The app's interface, API error messages and CLI output are currently in
+> German only.** API fields and status values are English.
 
-Mit Bild (Multipart oder separat per `PUT`):
+## Features
 
-```sh
-curl -H "Authorization: Bearer $JO_TOKEN" \
-  -F stream=katzen -F title="Am Futterplatz" -F image=@snap.jpg \
-  https://jo.juhasz.io/api/v1/messages
-```
+- **Questions, not just notifications**: buttons, single or multiple choice, free text
+- **Wait for the answer** in the same HTTP call (`?wait=300`), or get it via signed webhook
+- **Web Push** to an installable PWA, on iOS too, with no third-party app or account
+- **Streams** with their own colour and push level (loud, silent, off)
+- **Sender tokens** limited to the streams you choose, revocable at any time
+- **Images**, Markdown, links, priorities, deadlines, and keys that update instead of duplicate
+- **Grafana** alerting webhooks, including automatic resolve
+- **OIDC login** with PKCE
 
-Die Antwort: `{"id":"…","status":"answered","answer":{"action":"Neu starten","selected":[],"text":null},…}`.
-`status` ist `open`, `answered`, `expired`, `resolved` oder `withdrawn`. Abgelaufen ist nie eine Zustimmung.
+## Install
 
-| Feld | Bedeutung |
+You need a reverse proxy with HTTPS (Web Push requires it) and an OIDC provider
+such as Authelia, Authentik, Keycloak or Pocket ID.
+
+1. Create a **public client** (PKCE, no secret) at your provider with the
+   redirect URI `https://jo.example.com/auth/callback`.
+2. Copy [compose.yaml](compose.yaml), adjust the environment and start it:
+
+   ```sh
+   docker compose up -d
+   ```
+
+3. Open Jo and **sign in right away**: the first account to sign in becomes the
+   owner, every other account is rejected from then on.
+4. On your phone, add Jo to the home screen and turn on push under
+   *Einstellungen* (settings).
+
+| Variable | Meaning |
 |---|---|
-| `stream`, `title` | Pflicht |
-| `text` | Markdown, wird bereinigt |
-| `link` | http- oder https-Adresse |
-| `value` | kurzer Kennwert für die Liste, z. B. `91 %` |
+| `JO_BASE_URL` | public address, e.g. `https://jo.example.com` |
+| `JO_OIDC_ISSUER` | issuer URL of your OIDC provider |
+| `JO_OIDC_CLIENT_ID` | ID of the public client |
+| `JO_DATA_DIR` | folder for `jo.db` and `images/`, `/data` in the image |
+| `JO_LISTEN` | default `0.0.0.0:8080` |
+
+Everything worth backing up is in the data folder, including the VAPID key for
+Web Push that Jo creates on first start.
+
+## Send
+
+Create a sender in the settings or on the command line. The token is shown once:
+
+```sh
+docker compose exec jo jo sender add my-agent agents,server
+```
+
+Send a message:
+
+```sh
+curl -H "Authorization: Bearer $JO_TOKEN" \
+  -d stream=agents -d title="Deploy finished" \
+  https://jo.example.com/api/v1/messages
+```
+
+Ask a question and wait up to five minutes for the answer:
+
+```sh
+curl -H "Authorization: Bearer $JO_TOKEN" \
+  -d stream=agents -d title="Restart the web server?" \
+  -d buttons="No,Restart!" -d expires_in=15m \
+  "https://jo.example.com/api/v1/messages?wait=300"
+```
+
+```json
+{"id":"…","status":"answered","answer":{"action":"Restart","selected":[],"text":null}}
+```
+
+`status` is `open`, `answered`, `expired`, `resolved` or `withdrawn`. If it is
+still `open` when the wait ends, ask again with `GET …/{id}?wait=300`. Only treat
+`answered` with the action you expect as consent; **`expired` never means yes**.
+
+With an image:
+
+```sh
+curl -H "Authorization: Bearer $JO_TOKEN" \
+  -F stream=server -F title="Motion at the front door" -F image=@snap.jpg \
+  https://jo.example.com/api/v1/messages
+```
+
+### Fields
+
+Send them as a form, multipart or JSON.
+
+| Field | Meaning |
+|---|---|
+| `stream`, `title` | required |
+| `text` | Markdown, sanitised |
+| `link` | http or https address |
+| `value` | short figure for the list, e.g. `91 %` |
 | `priority` | `low`, `normal`, `high` |
-| `key` | gleiche offene Meldung desselben Absenders wird ersetzt statt verdoppelt |
-| `buttons` | `Ja,Nein`; ein `!` am Ende heißt gefährlich, die App fragt nach. Namen mit Komma nur als JSON |
-| `select`, `multiple` | Auswahl aus einer Liste, einfach oder mehrfach |
-| `input` | Freitext, allein oder zusätzlich zur Auswahl |
-| `expires_in` | Frist, z. B. `30s`, `15m`, `2h`, `1d` |
-| `webhook`, `webhook_secret` | optionaler Rückkanal bei `answered`/`expired` (URL muss zu den freigegebenen Präfixen des Absenders passen; mit Secret als `X-Jo-Signature: sha256=…`) |
-| `image` | Bildanhang (PNG, JPEG, WebP, GIF, max. 5 MiB) bei `multipart/form-data` oder via `PUT /api/v1/messages/{id}/image` |
+| `key` | replaces this sender's open message with the same key |
+| `buttons` | `Yes,No`, up to 4; a trailing `!` marks a dangerous one and the app asks for confirmation |
+| `select`, `multiple` | pick from a list, one or several |
+| `input` | free text, alone or in addition to `select` |
+| `expires_in` | deadline, e.g. `30s`, `15m`, `2h`, `1d` |
+| `webhook`, `webhook_secret` | called on `answered` and `expired`; see below |
+| `image` | PNG, JPEG, WebP or GIF up to 5 MiB (multipart only) |
 
-Felder als Formular, Multipart oder als JSON. Weitere Aufrufe, alle mit demselben Token und nur für eigene Meldungen:
+### Other calls
 
-- `GET /api/v1/messages/{id}?wait=60` fragt den Stand ab oder wartet darauf
-- `PATCH /api/v1/messages/{id}` ändert Felder einer offenen Meldung (ohne erneuten Push)
-- `PUT /api/v1/messages/{id}/image` hängt ein Bild an eine offene Meldung an
-- `POST /api/v1/messages/{id}/resolve` meldet erledigt
-- `DELETE /api/v1/messages/{id}` zieht zurück
-- `POST /api/v1/grafana?stream=server` nimmt Grafana-Alerting-Webhooks an (`firing` → anlegen/aktualisieren per `fingerprint`, `resolved` → automatisch erledigen)
+All use the same token and only reach the sender's own messages.
 
-## Absender
-
-```sh
-jo sender add t3-agent agents [--hook http://nodered:1880/hooks/]   # zeigt den Token ein einziges Mal
-jo sender list
-jo sender revoke t3-agent
-```
-
-Im Container: `docker exec jo jo sender add …` — oder direkt in der App unter **Einstellungen**.
-
-## Betrieb
-
-| Variable | Bedeutung |
+| Call | Effect |
 |---|---|
-| `JO_BASE_URL` | öffentliche Adresse, z. B. `https://jo.juhasz.io` |
-| `JO_DATA_DIR` | Ordner für `jo.db` und `images/`, im Image `/data` |
-| `JO_LISTEN` | Standard `0.0.0.0:8080` |
-| `JO_OIDC_ISSUER`, `JO_OIDC_CLIENT_ID` | OIDC-Anbieter und öffentlicher Client (PKCE, ohne Secret), Rückruf `…/auth/callback` |
+| `GET /api/v1/messages/{id}?wait=60` | read the status or wait for it |
+| `PATCH /api/v1/messages/{id}` | change an open message, without a new push |
+| `PUT /api/v1/messages/{id}/image` | attach an image to an open message |
+| `POST /api/v1/messages/{id}/resolve` | mark as resolved |
+| `DELETE /api/v1/messages/{id}` | withdraw |
+| `POST /api/v1/grafana?stream=server` | contact point for Grafana alerting webhooks |
 
-Wer sich als Erstes anmeldet, ist der Besitzer; jedes andere Konto wird danach abgewiesen.
-Der VAPID-Schlüssel für Web Push entsteht beim ersten Start und liegt in der Datenbank.
+### Webhooks
 
-## Entwickeln
+A sender may only call URLs that start with a prefix you approved:
 
 ```sh
-scripts/dev.sh        # baut die Oberfläche, startet auf localhost:8080, Anmeldung ohne OIDC
-cargo test
+docker compose exec jo jo sender add node-red agents --hook http://nodered:1880/hooks/
 ```
+
+End prefixes with a `/`. With a `webhook_secret`, the raw body is signed with
+HMAC-SHA256 and sent as `X-Jo-Signature: sha256=…`.
+
+## Develop
+
+Rust (axum, SQLite) and Svelte 5, built into a single binary. See
+[CONTRIBUTING.md](CONTRIBUTING.md); `scripts/dev.sh` starts everything on
+`localhost:8080` without OIDC.
+
+## License
+
+[MIT](LICENSE). The bundled font [Manrope](https://github.com/sharanda/manrope) is licensed under the SIL Open Font License 1.1.

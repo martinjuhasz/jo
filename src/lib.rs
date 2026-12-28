@@ -23,7 +23,7 @@ use std::{
 
 pub struct Config {
     pub data_dir: PathBuf,
-    /// Öffentliche Adresse ohne Schrägstrich am Ende, z. B. https://jo.juhasz.io
+    /// Öffentliche Adresse ohne Schrägstrich am Ende, z. B. https://jo.example.com
     pub base_url: String,
     pub oidc_issuer: Option<String>,
     pub oidc_client_id: Option<String>,

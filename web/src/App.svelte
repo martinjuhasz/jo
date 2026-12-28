@@ -110,7 +110,7 @@
           <span class="bad"><Icon name="nowifi" size={20} /></span>
           <div>
             <strong>Server nicht erreichbar</strong><br />
-            <span class="muted">Ist WireGuard an?{since ? ` Angezeigt wird der Stand von ${since}.` : ''}</span>
+            <span class="muted">Netz oder VPN prüfen.{since ? ` Angezeigt wird der Stand von ${since}.` : ''}</span>
           </div>
           <button class="pill retry" onclick={refresh}>Erneut</button>
         </div>

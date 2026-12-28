@@ -283,7 +283,7 @@
     </button>
     {#if editingDevice === d.endpoint}
       <form class="form" onsubmit={saveDevice}>
-        <label class="fld"><span>Name</span><input type="text" bind:value={deviceLabel} required maxlength="60" placeholder="z. B. Martins iPhone 16" /></label>
+        <label class="fld"><span>Name</span><input type="text" bind:value={deviceLabel} required maxlength="60" placeholder="z. B. Mein iPhone" /></label>
         <div class="btns">
           <button class="pill primary slim" type="submit" disabled={busy}>Speichern</button>
           <button class="pill slim danger" type="button" disabled={busy} onclick={() => removeDevice(d.endpoint)}>
