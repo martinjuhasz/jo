@@ -29,10 +29,17 @@ cargo test --locked
 `tests/flow.rs` runs against a real server on a free port. New behaviour should
 come with a test there. Code comments and interface texts are in German.
 
+## Pull requests
+
+GitHub is a mirror of the maintainer's Forgejo, and the mirror overwrites it.
+Pull requests are therefore not merged with the button on GitHub: the maintainer
+merges them locally and pushes the result to Forgejo.
+
 ## Releases
 
 1. Bump `version` in `Cargo.toml`, run `cargo check`, and add a section to
    `CHANGELOG.md`.
-2. Tag the commit on `main` with `v<version>` and push the tag to GitHub.
+2. Tag the commit on `main` with `v<version>` and push the tag to the maintainer's
+   Forgejo, which mirrors it to GitHub.
 3. The release workflow builds the images for amd64 and arm64 and publishes the
    GitHub release.
