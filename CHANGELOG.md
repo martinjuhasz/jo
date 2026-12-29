@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Inbox: questions are a stack of large cards again, with "Later, next" and swiping to move on
+- Inbox: everything else is listed below as compact rows, each with its own read button, under "Mark all read"
+- Inbox: when nothing is open it shows a big card-shaped zero
+
 ## 0.4.0
 
 - The web app is English first with a German translation; it follows the browser language and can be switched in the settings
