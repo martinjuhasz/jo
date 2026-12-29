@@ -1,4 +1,4 @@
-//! Web Push direkt an den Push-Dienst des Browsers: VAPID (RFC 8292) und Verschlüsselung aes128gcm (RFC 8291).
+//! Web Push straight to the browser's push service: VAPID (RFC 8292) and aes128gcm encryption (RFC 8291).
 use crate::{St, db};
 use aes_gcm::{Aes128Gcm, KeyInit, aead::Aead};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
@@ -9,7 +9,7 @@ use sha2::Sha256;
 
 pub struct Vapid {
     key: SigningKey,
-    /// Öffentlicher Schlüssel, unkomprimiert, base64url: das ist der applicationServerKey im Browser.
+    /// Public key, uncompressed, base64url: the applicationServerKey in the browser.
     pub public_b64: String,
 }
 
@@ -25,7 +25,7 @@ impl Vapid {
         };
         let public = p256::PublicKey::from(key.verifying_key()).to_sec1_bytes();
         if public.len() != 65 {
-            return Err("VAPID-Schlüssel hat nicht das erwartete Format".into());
+            return Err("VAPID key does not have the expected format".into());
         }
         Ok(Vapid { key, public_b64: B64.encode(public) })
     }
@@ -39,9 +39,9 @@ impl Vapid {
     }
 }
 
-/// Verschlüsselt eine Nachricht für genau ein Gerät. `ua_public` und `auth` stammen aus dessen Push-Anmeldung.
+/// Encrypts a message for exactly one device. `ua_public` and `auth` come from its push subscription.
 pub fn encrypt(ua_public: &[u8], auth: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let ua = p256::PublicKey::from_sec1_bytes(ua_public).map_err(|_| "Geräteschlüssel ungültig")?;
+    let ua = p256::PublicKey::from_sec1_bytes(ua_public).map_err(|_| "invalid device key")?;
     let secret = p256::ecdh::EphemeralSecret::generate_from_rng(&mut rand::rng());
     let as_public = secret.public_key().to_sec1_bytes();
     let shared = secret.diffie_hellman(&ua);
@@ -60,9 +60,9 @@ pub fn encrypt(ua_public: &[u8], auth: &[u8], plaintext: &[u8]) -> Result<Vec<u8
     prk.expand(b"Content-Encoding: nonce\0", &mut nonce).map_err(|e| e.to_string())?;
 
     let mut padded = plaintext.to_vec();
-    padded.push(2); // Trennzeichen: letzter und einziger Record
+    padded.push(2); // delimiter: last and only record
     let cipher = Aes128Gcm::new_from_slice(&cek).map_err(|e| e.to_string())?;
-    let sealed = cipher.encrypt(&nonce.into(), padded.as_slice()).map_err(|_| "Verschlüsselung fehlgeschlagen")?;
+    let sealed = cipher.encrypt(&nonce.into(), padded.as_slice()).map_err(|_| "encryption failed")?;
 
     let mut out = Vec::with_capacity(86 + sealed.len());
     out.extend_from_slice(&salt);
@@ -79,9 +79,9 @@ fn origin(url: &str) -> Option<&str> {
 }
 
 async fn send_one(st: &St, sub: &db::Sub, payload: &[u8], urgency: &str) -> Result<(), (bool, String)> {
-    let aud = origin(&sub.endpoint).ok_or((true, "Adresse des Push-Dienstes ist kein https".to_string()))?;
+    let aud = origin(&sub.endpoint).ok_or((true, "push service endpoint is not https".to_string()))?;
     let (p256dh, auth) = (B64.decode(sub.p256dh.trim_end_matches('=')), B64.decode(sub.auth.trim_end_matches('=')));
-    let (Ok(p256dh), Ok(auth)) = (p256dh, auth) else { return Err((true, "Schlüssel der Anmeldung nicht lesbar".into())) };
+    let (Ok(p256dh), Ok(auth)) = (p256dh, auth) else { return Err((true, "unreadable subscription keys".into())) };
     let body = encrypt(&p256dh, &auth, payload).map_err(|e| (true, e))?;
     let res = st
         .http
@@ -94,17 +94,17 @@ async fn send_one(st: &St, sub: &db::Sub, payload: &[u8], urgency: &str) -> Resu
         .body(body)
         .send()
         .await
-        .map_err(|e| (false, format!("Push-Dienst nicht erreichbar: {e}")))?;
+        .map_err(|e| (false, format!("push service unreachable: {e}")))?;
     let code = res.status().as_u16();
     if (200..300).contains(&code) {
         return Ok(());
     }
     let detail: String = res.text().await.unwrap_or_default().chars().take(200).collect();
-    // 404 und 410 heißen: diese Anmeldung gibt es nicht mehr.
-    Err((code == 404 || code == 410, format!("Push-Dienst antwortet {code} {detail}").trim().to_string()))
+    // 404 and 410 mean the subscription no longer exists.
+    Err((code == 404 || code == 410, format!("push service responded with {code} {detail}").trim().to_string()))
 }
 
-/// Schickt an alle angemeldeten Geräte und hält je Gerät fest, ob der Push-Dienst angenommen hat.
+/// Sends to every subscribed device and records per device whether the push service accepted it.
 pub async fn send_all(st: &St, payload: Value, urgency: &str) -> usize {
     let subs = db::subs(&st.db.lock().unwrap(), false).unwrap_or_default();
     let bytes = payload.to_string().into_bytes();
@@ -118,7 +118,7 @@ pub async fn send_all(st: &St, payload: Value, urgency: &str) -> usize {
                 db::sub_result(&c, &sub.endpoint, true, false, None)
             }
             Err((gone, e)) => {
-                eprintln!("Push an {} fehlgeschlagen: {e}", sub.label);
+                eprintln!("Push to {} failed: {e}", sub.label);
                 db::sub_result(&c, &sub.endpoint, false, *gone, Some(e))
             }
         };
@@ -126,7 +126,7 @@ pub async fn send_all(st: &St, payload: Value, urgency: &str) -> usize {
     ok
 }
 
-/// Deklarativer Web Push: Safari zeigt ihn ohne Service Worker, andere Browser über den Service Worker.
+/// Declarative Web Push: Safari shows it without a service worker, other browsers through the service worker.
 pub fn payload(st: &St, title: &str, body: &str, path: &str, tag: &str, silent: bool) -> Value {
     let badge = db::badge(&st.db.lock().unwrap()).unwrap_or(0);
     let mut n = json!({
@@ -153,13 +153,13 @@ pub fn notify(st: St, id: String, title: String, body: String, silent: bool, pri
 mod tests {
     use super::*;
 
-    /// Entschlüsselt so, wie es der Browser nach RFC 8291 tut, und vergleicht mit dem Klartext.
+    /// Decrypts the way the browser does per RFC 8291 and compares with the plaintext.
     #[test]
     fn encrypt_roundtrip() {
         let ua = p256::SecretKey::generate_from_rng(&mut rand::rng());
         let ua_public = ua.public_key().to_sec1_bytes();
         let auth = [7u8; 16];
-        let msg = br#"{"web_push":8030,"notification":{"title":"Hallo"}}"#;
+        let msg = br#"{"web_push":8030,"notification":{"title":"Hello"}}"#;
         let out = encrypt(&ua_public, &auth, msg).unwrap();
 
         let (salt, rest) = out.split_at(16);
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(plain[plain.len() - 1], 2);
     }
 
-    /// Für die Gegenprobe mit einer fremden Implementierung: liest Geräteschlüssel aus der Umgebung, schreibt das Chiffrat.
+    /// For cross-checking against another implementation: reads the device keys from the environment, writes the ciphertext.
     #[test]
     #[ignore]
     fn encrypt_for_external_check() {

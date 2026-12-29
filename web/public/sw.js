@@ -1,5 +1,5 @@
-// Service Worker von Jo: hält die Oberfläche offline verfügbar und zeigt Pushes in Browsern,
-// die deklarativen Web Push nicht selbst darstellen. Antworten der Schnittstelle werden nie gespeichert.
+// Jo's service worker: keeps the web app available offline and shows pushes in browsers
+// that do not display declarative Web Push themselves. API responses are never cached.
 const CACHE = 'jo-shell-v1';
 
 self.addEventListener('install', (e) => {

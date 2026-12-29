@@ -33,8 +33,8 @@ One user, one container, one SQLite file.
   </picture>
 </p>
 
-> **The app's interface, API error messages and CLI output are currently in
-> German only.** API fields and status values are English.
+> The app speaks English and German: it follows your browser language and can be
+> switched in the settings. API error messages and CLI output are in English.
 
 ## Features
 
@@ -63,7 +63,7 @@ such as Authelia, Authentik, Keycloak or Pocket ID.
 3. Open Jo and **sign in right away**: the first account to sign in becomes the
    owner, every other account is rejected from then on.
 4. On your phone, add Jo to the home screen and turn on push under
-   *Einstellungen* (settings).
+   *Settings*.
 
 | Variable | Meaning |
 |---|---|
@@ -108,6 +108,8 @@ curl -H "Authorization: Bearer $JO_TOKEN" \
 `status` is `open`, `answered`, `expired`, `resolved` or `withdrawn`. If it is
 still `open` when the wait ends, ask again with `GET …/{id}?wait=300`. Only treat
 `answered` with the action you expect as consent; **`expired` never means yes**.
+A message that offers nothing to choose is answered with the action `read` once
+you have marked it as read.
 
 With an image:
 
@@ -153,7 +155,7 @@ All use the same token and only reach the sender's own messages.
 ### Incoming webhooks
 
 Services that send their own fixed JSON can post straight to Jo. Add a mapping to
-the sender under *Einstellungen* (templates for **Grafana** and
+the sender under *Settings* (templates for **Grafana** and
 [**iosbackup**](https://github.com/razeencheng/iosbackup) are included) and use
 one of these addresses:
 
@@ -207,6 +209,9 @@ HMAC-SHA256 and sent as `X-Jo-Signature: sha256=…`.
 Rust (axum, SQLite) and Svelte 5, built into a single binary. See
 [CONTRIBUTING.md](CONTRIBUTING.md); `scripts/dev.sh` starts everything on
 `localhost:8080` without OIDC.
+
+The server speaks English only. The web app's texts live in `web/src/locales`:
+`en.js` is the source and every other file there is a translation.
 
 ## License
 

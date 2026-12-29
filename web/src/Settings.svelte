@@ -1,6 +1,7 @@
 <script>
   import Icon from './lib/Icon.svelte';
   import { api, Offline } from './lib/api.js';
+  import { i18n, languages, setLanguage, t } from './lib/i18n.svelte.js';
   import { currentEndpoint, isIos, isStandalone, pushSupported, syncPush } from './lib/push.js';
   import { app, clock, refresh } from './lib/store.svelte.js';
 
@@ -16,21 +17,21 @@
 
   currentEndpoint().then((e) => (mine = e));
 
-  const modes = { laut: 'Laut', leise: 'Leise', aus: 'Aus' };
+  const modes = { loud: 'pushLoud', silent: 'pushSilent', off: 'pushOff' };
   const palette = ['#ff8577', '#9d8cff', '#ffc857', '#6ee7b7', '#5cc8ff', '#f497da', '#ffa36c', '#a3e635'];
 
-  // Gerät-Verwaltung (Push-Empfänger)
+  // Managing devices (push recipients)
   let editingDevice = $state(null);
   let deviceLabel = $state('');
   let confirmDeleteDevice = $state(null);
 
-  // Stream-Verwaltung
+  // Managing streams
   let editingStream = $state(null);
-  let streamForm = $state({ id: '', name: '', push: 'laut', color: '#9d8cff' });
+  let streamForm = $state({ id: '', name: '', push: 'loud', color: '#9d8cff' });
   let addingStream = $state(false);
   let streamError = $state('');
 
-  // Absender-Verwaltung
+  // Managing senders
   let addingSender = $state(false);
   let editingSender = $state(null);
   let senderForm = $state({ name: '', streams: [], hooksText: '', inbound: '' });
@@ -46,10 +47,10 @@
     message = '';
     try {
       mine = await syncPush(app.data.vapid_key, true);
-      message = mine ? '' : 'Mitteilungen sind für Jo nicht erlaubt. Das lässt sich in den Einstellungen des Geräts ändern.';
+      message = mine ? '' : t('notificationsDenied');
       await refresh();
     } catch (e) {
-      message = e instanceof Offline ? 'Server nicht erreichbar.' : `Push ließ sich nicht einschalten: ${e.message}`;
+      message = e instanceof Offline ? t('offline') : t('pushEnableFailed', { error: e.message });
     }
     busy = false;
   }
@@ -58,11 +59,11 @@
     busy = true;
     message = '';
     try {
-      const r = await api('/api/app/push/test', { method: 'POST' });
+      const r = await api(`/api/app/push/test?locale=${i18n.locale}`, { method: 'POST' });
       app.data.devices = r.devices;
-      message = `Vom Push-Dienst angenommen: ${r.delivered} von ${active.length}.`;
+      message = t('pushAccepted', { delivered: r.delivered, total: active.length });
     } catch (e) {
-      message = e instanceof Offline ? 'Server nicht erreichbar.' : e.message;
+      message = e instanceof Offline ? t('offline') : e.message;
     }
     busy = false;
   }
@@ -82,7 +83,7 @@
     editingStream = null;
     streamError = '';
     addingStream = !addingStream;
-    streamForm = { id: '', name: '', push: 'laut', color: palette[streams.length % palette.length] };
+    streamForm = { id: '', name: '', push: 'loud', color: palette[streams.length % palette.length] };
   }
 
   async function saveStream(e) {
@@ -102,7 +103,7 @@
       }
       await refresh();
     } catch (err) {
-      streamError = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+      streamError = err instanceof Offline ? t('offline') : err.message;
     }
     busy = false;
   }
@@ -115,7 +116,7 @@
       editingStream = null;
       await refresh();
     } catch (err) {
-      streamError = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+      streamError = err instanceof Offline ? t('offline') : err.message;
     }
     busy = false;
   }
@@ -176,7 +177,7 @@
       }
       await refresh();
     } catch (err) {
-      senderError = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+      senderError = err instanceof Offline ? t('offline') : err.message;
     }
     busy = false;
   }
@@ -194,7 +195,7 @@
       editingSender = null;
       await refresh();
     } catch (err) {
-      senderError = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+      senderError = err instanceof Offline ? t('offline') : err.message;
     }
     busy = false;
   }
@@ -214,7 +215,7 @@
       return;
     }
     editingDevice = d.endpoint;
-    deviceLabel = d.label || (d.endpoint === mine ? 'Dieses Gerät' : '');
+    deviceLabel = d.label || (d.endpoint === mine ? t('thisDevice') : '');
   }
 
   async function saveDevice(e) {
@@ -227,7 +228,7 @@
       app.data.devices = r.devices;
       editingDevice = null;
     } catch (err) {
-      message = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+      message = err instanceof Offline ? t('offline') : err.message;
     }
     busy = false;
   }
@@ -251,7 +252,7 @@
       confirmDeleteDevice = null;
       editingDevice = null;
     } catch (err) {
-      message = err instanceof Offline ? 'Server nicht erreichbar.' : err.message;
+      message = err instanceof Offline ? t('offline') : err.message;
     }
     busy = false;
   }
@@ -261,17 +262,19 @@
     try {
       localStorage.clear();
     } catch {}
+    // The language is a device preference, not account data: keep it across sign-out.
+    setLanguage(i18n.choice);
     location.href = '/';
   }
 </script>
 
 {#snippet inboundField()}
   <div class="fld">
-    <span>Webhook-Eingang (optional, Zuordnung als JSON)</span>
+    <span>{t('inboundLabel')}</span>
     {#if presets.length}
       <div class="checks">
         {#each presets as p (p.name)}
-          <button type="button" class={['chk', { on: senderForm.inbound === p.mapping }]} onclick={() => (senderForm.inbound = p.mapping)}>Vorlage {p.name}</button>
+          <button type="button" class={['chk', { on: senderForm.inbound === p.mapping }]} onclick={() => (senderForm.inbound = p.mapping)}>{t('presetName', { name: p.name })}</button>
         {/each}
       </div>
     {/if}
@@ -279,73 +282,73 @@
       class="code"
       rows={senderForm.inbound ? 12 : 2}
       bind:value={senderForm.inbound}
-      aria-label="Zuordnung für den Webhook-Eingang"
+      aria-label={t('inboundAria')}
       autocapitalize="off"
       autocomplete="off"
       spellcheck="false"
     ></textarea>
     {#if senderForm.inbound}
-      <span>Adresse: <span class="addr">{location.origin}/api/v1/hooks/&lt;Token&gt;</span></span>
+      <span>{t('url')}: <span class="addr">{location.origin}/api/v1/hooks/&lt;token&gt;</span></span>
     {/if}
   </div>
 {/snippet}
 
-<h1>Einstellungen</h1>
+<h1>{t('settings')}</h1>
 
-<h2>Push</h2>
+<h2>{t('push')}</h2>
 <div class="card">
   {#if needsInstall}
-    <p class="pad">Auf dem iPhone gibt es Push nur für die installierte App: in Safari „Teilen“, dann „Zum Home-Bildschirm“, und Jo von dort öffnen.</p>
+    <p class="pad">{t('installFirst')}</p>
   {:else if permission === 'unsupported'}
-    <p class="pad">Dieser Browser kann keine Push-Mitteilungen empfangen.</p>
+    <p class="pad">{t('pushUnsupported')}</p>
   {:else if !mine}
-    <div class="pad"><button class="pill primary" onclick={enable} disabled={busy || !app.data}>Push auf diesem Gerät einschalten</button></div>
+    <div class="pad"><button class="pill primary" onclick={enable} disabled={busy || !app.data}>{t('enablePush')}</button></div>
   {/if}
   {#each devices as d (d.endpoint)}
     <button class="line btn-line" onclick={() => startEditDevice(d)}>
       <div class="two">
-        <strong>{d.label || (d.endpoint === mine ? 'Dieses Gerät' : 'Gerät')}{#if d.label && d.endpoint === mine} <span class="small muted">· dieses Gerät</span>{/if}</strong>
+        <strong>{d.label || (d.endpoint === mine ? t('thisDevice') : t('device'))}{#if d.label && d.endpoint === mine} <span class="small muted">· {t('thisDeviceSuffix')}</span>{/if}</strong>
         {#if d.gone_at}
-          <span class="small bad">Anmeldung abgelaufen. Jo dort öffnen, dann erneuert sie sich.</span>
+          <span class="small bad">{t('subscriptionGone')}</span>
         {:else if d.last_error}
           <span class="small bad">{d.last_error}</span>
         {:else}
-          <span class="small muted">{d.last_ok_at ? `zuletzt zugestellt ${clock(d.last_ok_at)}` : 'angemeldet, noch nichts zugestellt'}</span>
+          <span class="small muted">{d.last_ok_at ? t('lastDelivered', { time: clock(d.last_ok_at) }) : t('subscribedNothingYet')}</span>
         {/if}
       </div>
-      <span class={['dot', { off: d.gone_at || d.last_error }]} role="img" aria-label={d.gone_at || d.last_error ? 'gestört' : 'aktiv'}></span>
+      <span class={['dot', { off: d.gone_at || d.last_error }]} role="img" aria-label={d.gone_at || d.last_error ? t('statusFailing') : t('statusActive')}></span>
     </button>
     {#if editingDevice === d.endpoint}
       <form class="form" onsubmit={saveDevice}>
-        <label class="fld"><span>Name</span><input type="text" bind:value={deviceLabel} required maxlength="60" placeholder="z. B. Mein iPhone" /></label>
+        <label class="fld"><span>{t('name')}</span><input type="text" bind:value={deviceLabel} required maxlength="60" placeholder={t('deviceNameExample')} /></label>
         <div class="btns">
-          <button class="pill primary slim" type="submit" disabled={busy}>Speichern</button>
+          <button class="pill primary slim" type="submit" disabled={busy}>{t('save')}</button>
           <button class="pill slim danger" type="button" disabled={busy} onclick={() => removeDevice(d.endpoint)}>
-            {confirmDeleteDevice === d.endpoint ? 'Wirklich löschen?' : 'Löschen'}
+            {confirmDeleteDevice === d.endpoint ? t('confirmDelete') : t('delete')}
           </button>
         </div>
       </form>
     {/if}
   {/each}
   {#if active.length}
-    <div class="pad"><button class="pill" onclick={test} disabled={busy}>Test-Push an alle Geräte</button></div>
+    <div class="pad"><button class="pill" onclick={test} disabled={busy}>{t('testPush')}</button></div>
   {/if}
 </div>
 {#if message}<p class="hint" role="status">{message}</p>{/if}
-<p class="hint muted">Jede Meldung geht an alle Geräte, auf denen Jo installiert und Push erlaubt ist.</p>
+<p class="hint muted">{t('pushHint')}</p>
 
 <div class="sec">
-  <h2>Streams</h2>
-  <button class="act" onclick={startAddStream}><Icon name="plus" size={15} width={2.4} />Neu</button>
+  <h2>{t('streams')}</h2>
+  <button class="act" onclick={startAddStream}><Icon name="plus" size={15} width={2.4} />{t('add')}</button>
 </div>
 <div class="card">
   {#if addingStream}
     <form class="form" onsubmit={saveStream}>
-      <label class="fld"><span>ID (z. B. smarthome)</span><input type="text" bind:value={streamForm.id} required maxlength="32" /></label>
-      <label class="fld"><span>Name</span><input type="text" bind:value={streamForm.name} placeholder={streamForm.id || 'Anzeigename'} maxlength="40" /></label>
+      <label class="fld"><span>{t('streamIdLabel')}</span><input type="text" bind:value={streamForm.id} required maxlength="32" /></label>
+      <label class="fld"><span>{t('name')}</span><input type="text" bind:value={streamForm.name} placeholder={streamForm.id || t('displayName')} maxlength="40" /></label>
       <div class="seg">
-        {#each ['laut', 'leise', 'aus'] as m}
-          <button type="button" class={{ on: streamForm.push === m }} onclick={() => (streamForm.push = m)}>{modes[m]}</button>
+        {#each ['loud', 'silent', 'off'] as m}
+          <button type="button" class={{ on: streamForm.push === m }} onclick={() => (streamForm.push = m)}>{t(modes[m])}</button>
         {/each}
       </div>
       <div class="colors">
@@ -354,22 +357,22 @@
         {/each}
       </div>
       <div class="btns">
-        <button class="pill primary slim" type="submit" disabled={busy}>Anlegen</button>
-        <button class="pill slim" type="button" onclick={() => (addingStream = false)}>Abbrechen</button>
+        <button class="pill primary slim" type="submit" disabled={busy}>{t('create')}</button>
+        <button class="pill slim" type="button" onclick={() => (addingStream = false)}>{t('cancel')}</button>
       </div>
     </form>
   {/if}
   {#each streams as s (s.id)}
     <button class="line btn-line" onclick={() => startEditStream(s)}>
       <span class="name"><span class="swatch" style="background: {s.color}"></span><strong>{s.name}</strong></span>
-      <span class="muted">{modes[s.push] || s.push}</span>
+      <span class="muted">{modes[s.push] ? t(modes[s.push]) : s.push}</span>
     </button>
     {#if editingStream === s.id}
       <form class="form" onsubmit={saveStream}>
-        <label class="fld"><span>Name (ID: {s.id})</span><input type="text" bind:value={streamForm.name} required maxlength="40" /></label>
+        <label class="fld"><span>{t('nameWithId', { id: s.id })}</span><input type="text" bind:value={streamForm.name} required maxlength="40" /></label>
         <div class="seg">
-          {#each ['laut', 'leise', 'aus'] as m}
-            <button type="button" class={{ on: streamForm.push === m }} onclick={() => (streamForm.push = m)}>{modes[m]}</button>
+          {#each ['loud', 'silent', 'off'] as m}
+            <button type="button" class={{ on: streamForm.push === m }} onclick={() => (streamForm.push = m)}>{t(modes[m])}</button>
           {/each}
         </div>
         <div class="colors">
@@ -378,8 +381,8 @@
           {/each}
         </div>
         <div class="btns">
-          <button class="pill primary slim" type="submit" disabled={busy}>Speichern</button>
-          <button class="pill slim danger" type="button" disabled={busy} onclick={() => removeStream(s.id)}>Löschen</button>
+          <button class="pill primary slim" type="submit" disabled={busy}>{t('save')}</button>
+          <button class="pill slim danger" type="button" disabled={busy} onclick={() => removeStream(s.id)}>{t('delete')}</button>
         </div>
       </form>
     {/if}
@@ -388,32 +391,32 @@
 {#if streamError}<p class="hint bad" role="alert">{streamError}</p>{/if}
 
 <div class="sec">
-  <h2>Absender</h2>
-  <button class="act" onclick={startAddSender}><Icon name="plus" size={15} width={2.4} />Neu</button>
+  <h2>{t('senders')}</h2>
+  <button class="act" onclick={startAddSender}><Icon name="plus" size={15} width={2.4} />{t('add')}</button>
 </div>
 {#if createdToken}
   <div class="token-box" role="status">
-    <strong>Neues Token — wird nur jetzt angezeigt:</strong>
+    <strong>{t('newToken')}</strong>
     <code>{createdToken}</code>
     {#if createdUrl}
-      <strong>Adresse für den Webhook, enthält das Token:</strong>
+      <strong>{t('webhookUrlWithToken')}</strong>
       <code>{createdUrl}</code>
     {/if}
     <div class="btns">
-      <button class="pill primary slim" onclick={() => copy(createdToken)}><Icon name="copy" size={15} />{copied === createdToken ? 'Kopiert' : 'Kopieren'}</button>
+      <button class="pill primary slim" onclick={() => copy(createdToken)}><Icon name="copy" size={15} />{copied === createdToken ? t('copied') : t('copy')}</button>
       {#if createdUrl}
-        <button class="pill slim" onclick={() => copy(createdUrl)}>{copied === createdUrl ? 'Kopiert' : 'Adresse kopieren'}</button>
+        <button class="pill slim" onclick={() => copy(createdUrl)}>{copied === createdUrl ? t('copied') : t('copyUrl')}</button>
       {/if}
-      <button class="pill slim" onclick={() => (createdToken = '')}>Ausblenden</button>
+      <button class="pill slim" onclick={() => (createdToken = '')}>{t('hide')}</button>
     </div>
   </div>
 {/if}
 <div class="card">
   {#if addingSender}
     <form class="form" onsubmit={saveSender}>
-      <label class="fld"><span>Name (z. B. grafana, node-red)</span><input type="text" bind:value={senderForm.name} required maxlength="60" /></label>
+      <label class="fld"><span>{t('senderNameLabel')}</span><input type="text" bind:value={senderForm.name} required maxlength="60" /></label>
       <div class="fld">
-        <span>Erlaubte Streams</span>
+        <span>{t('allowedStreams')}</span>
         <div class="checks">
           {#each streams as s (s.id)}
             <button type="button" class={['chk', { on: senderForm.streams.includes(s.id) }]} onclick={() => toggleStream(s.id)}>
@@ -423,13 +426,13 @@
         </div>
       </div>
       <label class="fld">
-        <span>Erlaubte Webhook-Präfixe (optional, eine URL pro Zeile)</span>
+        <span>{t('hookPrefixesOptional')}</span>
         <textarea rows="2" bind:value={senderForm.hooksText} placeholder="http://nodered:1880/hooks/"></textarea>
       </label>
       {@render inboundField()}
       <div class="btns">
-        <button class="pill primary slim" type="submit" disabled={busy || !senderForm.streams.length}>Anlegen</button>
-        <button class="pill slim" type="button" onclick={() => (addingSender = false)}>Abbrechen</button>
+        <button class="pill primary slim" type="submit" disabled={busy || !senderForm.streams.length}>{t('create')}</button>
+        <button class="pill slim" type="button" onclick={() => (addingSender = false)}>{t('cancel')}</button>
       </div>
     </form>
   {/if}
@@ -439,15 +442,15 @@
         <strong>{s.name}</strong>
         <span class="small muted">
           {s.streams.join(', ')}
-          {#if s.revoked_at} · widerrufen{:else if s.last_used_at} · zuletzt {clock(s.last_used_at)}{:else} · noch unbenutzt{/if}
+          {#if s.revoked_at} · {t('revoked')}{:else if s.last_used_at} · {t('lastUsed', { time: clock(s.last_used_at) })}{:else} · {t('neverUsed')}{/if}
         </span>
       </div>
-      <span class={['dot', { off: !!s.revoked_at }]} role="img" aria-label={s.revoked_at ? 'widerrufen' : 'aktiv'}></span>
+      <span class={['dot', { off: !!s.revoked_at }]} role="img" aria-label={s.revoked_at ? t('revoked') : t('statusActive')}></span>
     </button>
     {#if editingSender === s.id && !s.revoked_at}
       <form class="form" onsubmit={saveSender}>
         <div class="fld">
-          <span>Erlaubte Streams</span>
+          <span>{t('allowedStreams')}</span>
           <div class="checks">
             {#each streams as st (st.id)}
               <button type="button" class={['chk', { on: senderForm.streams.includes(st.id) }]} onclick={() => toggleStream(st.id)}>
@@ -457,30 +460,39 @@
           </div>
         </div>
         <label class="fld">
-          <span>Erlaubte Webhook-Präfixe (eine URL pro Zeile)</span>
+          <span>{t('hookPrefixes')}</span>
           <textarea rows="2" bind:value={senderForm.hooksText} placeholder="http://nodered:1880/hooks/"></textarea>
         </label>
         {@render inboundField()}
         <div class="btns">
-          <button class="pill primary slim" type="submit" disabled={busy || !senderForm.streams.length}>Speichern</button>
+          <button class="pill primary slim" type="submit" disabled={busy || !senderForm.streams.length}>{t('save')}</button>
           <button class="pill slim danger" type="button" disabled={busy} onclick={() => revoke(s.id)}>
-            {confirmRevoke === s.id ? 'Wirklich widerrufen?' : 'Widerrufen'}
+            {confirmRevoke === s.id ? t('confirmRevoke') : t('revoke')}
           </button>
         </div>
       </form>
     {/if}
   {/each}
   {#if !senders.length && !addingSender}
-    <p class="pad muted small">Noch keine Absender angelegt.</p>
+    <p class="pad muted small">{t('noSenders')}</p>
   {/if}
 </div>
 {#if senderError}<p class="hint bad" role="alert">{senderError}</p>{/if}
 
-<h2>Allgemein</h2>
+<h2>{t('general')}</h2>
 <div class="card">
+  <label class="line">
+    <strong>{t('language')}</strong>
+    <select value={i18n.choice || ''} onchange={(e) => setLanguage(e.currentTarget.value)}>
+      <option value="">{t('languageAuto')}</option>
+      {#each Object.entries(languages) as [code, name] (code)}
+        <option value={code}>{name}</option>
+      {/each}
+    </select>
+  </label>
   <div class="line">
-    <strong>Angemeldet</strong>
-    <button class="pill slim" onclick={logout}>Abmelden</button>
+    <strong>{t('signedIn')}</strong>
+    <button class="pill slim" onclick={logout}>{t('signOut')}</button>
   </div>
 </div>
 
@@ -579,6 +591,17 @@
   .hint {
     margin: 8px 4px 0;
     font-size: 13px;
+  }
+  select {
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 22px;
+    background: var(--s2);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
   }
   .pill.slim {
     height: 44px;

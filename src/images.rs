@@ -1,4 +1,4 @@
-//! Bildanhänge: prüfen per Magic-Bytes, auf Platte unter JO_DATA_DIR/images/ ablegen.
+//! Image attachments: checked by magic bytes, stored on disk under JO_DATA_DIR/images/.
 use std::path::{Path, PathBuf};
 
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -26,24 +26,24 @@ fn path_for(data_dir: &Path, id: &str) -> Option<PathBuf> {
 
 pub fn save(data_dir: &Path, id: &str, bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.is_empty() {
-        return Err("Bild ist leer".into());
+        return Err("image is empty".into());
     }
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("Bild ist größer als 5 MiB".into());
+        return Err("image is larger than 5 MiB".into());
     }
-    let mime = detect_mime(bytes).ok_or_else(|| "Bildformat nicht unterstützt (nur PNG, JPEG, WebP, GIF)".to_string())?;
-    let target = path_for(data_dir, id).ok_or_else(|| "ungültige Meldungs-ID".to_string())?;
+    let mime = detect_mime(bytes).ok_or_else(|| "unsupported image format (only PNG, JPEG, WebP, GIF)".to_string())?;
+    let target = path_for(data_dir, id).ok_or_else(|| "invalid message id".to_string())?;
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Bildordner nicht schreibbar: {e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("image directory is not writable: {e}"))?;
     }
     let tmp = target.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| format!("Bild konnte nicht gespeichert werden: {e}"))?;
-    std::fs::rename(&tmp, &target).map_err(|e| format!("Bild konnte nicht gespeichert werden: {e}"))?;
+    std::fs::write(&tmp, bytes).map_err(|e| format!("could not store the image: {e}"))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("could not store the image: {e}"))?;
     Ok(mime)
 }
 
 pub fn read(data_dir: &Path, id: &str) -> std::io::Result<Vec<u8>> {
-    let target = path_for(data_dir, id).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "ungültige ID"))?;
+    let target = path_for(data_dir, id).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid id"))?;
     std::fs::read(target)
 }
 

@@ -14,9 +14,9 @@ export function isIos() {
 
 function deviceLabel() {
   const ua = navigator.userAgent;
-  const device = isIos() ? (/iPad/.test(ua) || navigator.platform === 'MacIntel' ? 'iPad' : 'iPhone') : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'Gerät';
+  const device = isIos() ? (/iPad/.test(ua) || navigator.platform === 'MacIntel' ? 'iPad' : 'iPhone') : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : '';
   const browser = /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
-  return `${device} · ${browser}`;
+  return [device, browser].filter(Boolean).join(' · ');
 }
 
 function keyBytes(b64) {
@@ -25,9 +25,9 @@ function keyBytes(b64) {
 }
 
 /**
- * Prüft die Push-Anmeldung dieses Geräts und meldet sie dem Server, bei jedem Öffnen.
- * Mit `ask` darf nach der Erlaubnis gefragt werden; das geht nur direkt nach einem Tipp.
- * Gibt die Adresse der Anmeldung zurück oder null.
+ * Checks this device's push subscription and reports it to the server, every time the app opens.
+ * With `ask` it may request permission, which only works right after a tap.
+ * Returns the subscription's endpoint or null.
  */
 export async function syncPush(vapidKey, ask) {
   if (!pushSupported()) return null;
@@ -35,7 +35,7 @@ export async function syncPush(vapidKey, ask) {
   if (Notification.permission !== 'granted') return null;
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
-  // Hat der Server einen neuen Schlüssel, ist die alte Anmeldung wertlos: neu anmelden.
+  // If the server has a new key the old subscription is worthless: subscribe again.
   if (sub && sub.options.applicationServerKey) {
     const current = btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     if (current !== vapidKey) {

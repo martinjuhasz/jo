@@ -1,4 +1,4 @@
-//! Schnittstelle für Absender: Meldung senden, ändern, Bild anhängen, auf Antwort warten, zurückziehen, erledigt melden.
+//! API for senders: send a message, change it, attach an image, wait for the answer, withdraw, resolve.
 use crate::{ApiError, St, db, images, push, webhook};
 use axum::{
     Json,
@@ -18,13 +18,13 @@ pub fn authenticate(st: &St, headers: &HeaderMap) -> Result<db::Sender, ApiError
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Token fehlt (Authorization: Bearer …)"))?;
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "token missing (Authorization: Bearer …)"))?;
     sender_for(st, token)
 }
 
 pub fn sender_for(st: &St, token: &str) -> Result<db::Sender, ApiError> {
     let c = st.db.lock().unwrap();
-    db::sender_by_token(&c, token.trim())?.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Token unbekannt oder widerrufen"))
+    db::sender_by_token(&c, token.trim())?.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "token unknown or revoked"))
 }
 
 fn text(v: &Value, k: &str) -> Option<String> {
@@ -61,7 +61,7 @@ fn duration(s: &str) -> Option<i64> {
     num.trim().parse::<i64>().ok().filter(|n| *n > 0).map(|n| n * unit)
 }
 
-/// Markdown des Absenders gilt als nicht vertrauenswürdig: rendern, dann alles Gefährliche entfernen.
+/// The sender's Markdown is untrusted: render it, then strip everything dangerous.
 pub fn render_markdown(src: &str) -> String {
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(src, pulldown_cmark::Options::ENABLE_STRIKETHROUGH | pulldown_cmark::Options::ENABLE_TABLES));
@@ -81,19 +81,19 @@ fn parse_actions(body: &Value) -> Result<Value, ApiError> {
             _ => (String::new(), false),
         };
         if label.is_empty() || label.chars().count() > 40 {
-            return Err(ApiError::bad("Knöpfe brauchen einen Namen mit höchstens 40 Zeichen"));
+            return Err(ApiError::bad("buttons need a label of at most 40 characters"));
         }
         buttons.push(json!({ "label": label, "danger": danger }));
     }
     if buttons.len() > 4 {
-        return Err(ApiError::bad("höchstens 4 Knöpfe"));
+        return Err(ApiError::bad("at most 4 buttons"));
     }
     if !buttons.is_empty() {
         actions.insert("buttons".into(), json!(buttons));
     }
     let options: Vec<String> = list(body, "select").iter().filter_map(|o| o.as_str().map(str::to_string)).collect();
     if options.len() > 50 {
-        return Err(ApiError::bad("höchstens 50 Optionen"));
+        return Err(ApiError::bad("at most 50 options"));
     }
     if !options.is_empty() {
         actions.insert("select".into(), json!({ "options": options, "multiple": flag(body, "multiple") }));
@@ -102,7 +102,7 @@ fn parse_actions(body: &Value) -> Result<Value, ApiError> {
         actions.insert("text".into(), json!(true));
     }
     if actions.contains_key("buttons") && actions.len() > 1 {
-        return Err(ApiError::bad("Knöpfe lassen sich nicht mit Auswahl oder Freitext kombinieren"));
+        return Err(ApiError::bad("buttons cannot be combined with select or input"));
     }
     Ok(Value::Object(actions))
 }
@@ -110,44 +110,44 @@ fn parse_actions(body: &Value) -> Result<Value, ApiError> {
 fn check_webhook(url: &Option<String>, s: &db::Sender) -> Result<(), ApiError> {
     if let Some(u) = url {
         if !(u.starts_with("https://") || u.starts_with("http://")) {
-            return Err(ApiError::bad("webhook muss mit http:// oder https:// beginnen"));
+            return Err(ApiError::bad("webhook must start with http:// or https://"));
         }
         if !webhook::allowed(u, &s.hooks) {
-            return Err(ApiError::new(StatusCode::FORBIDDEN, "Webhook-Adresse ist für diesen Absender nicht freigegeben"));
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "webhook URL is not allowed for this sender"));
         }
     }
     Ok(())
 }
 
 fn parse(body: &Value, s: &db::Sender, st: &St) -> Result<db::NewMsg, ApiError> {
-    let stream = text(body, "stream").ok_or_else(|| ApiError::bad("stream fehlt"))?;
+    let stream = text(body, "stream").ok_or_else(|| ApiError::bad("stream is required"))?;
     if !s.streams.contains(&stream) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("Dieser Token darf nicht in den Stream {stream} schreiben")));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("this token may not write to stream {stream}")));
     }
     if db::stream(&st.db.lock().unwrap(), &stream)?.is_none() {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, format!("Stream {stream} gibt es nicht")));
+        return Err(ApiError::new(StatusCode::NOT_FOUND, format!("stream {stream} does not exist")));
     }
-    let title = text(body, "title").ok_or_else(|| ApiError::bad("title fehlt"))?;
+    let title = text(body, "title").ok_or_else(|| ApiError::bad("title is required"))?;
     if title.chars().count() > 200 {
-        return Err(ApiError::bad("title ist länger als 200 Zeichen"));
+        return Err(ApiError::bad("title is longer than 200 characters"));
     }
     let raw = text(body, "text").unwrap_or_default();
     if raw.len() > 20_000 {
-        return Err(ApiError::bad("text ist länger als 20000 Bytes"));
+        return Err(ApiError::bad("text is longer than 20000 bytes"));
     }
     let link = text(body, "link");
     if let Some(l) = &link {
         if !(l.starts_with("https://") || l.starts_with("http://")) {
-            return Err(ApiError::bad("link muss mit http:// oder https:// beginnen"));
+            return Err(ApiError::bad("link must start with http:// or https://"));
         }
     }
     let priority = text(body, "priority").unwrap_or_else(|| "normal".into());
     if !["low", "normal", "high"].contains(&priority.as_str()) {
-        return Err(ApiError::bad("priority ist low, normal oder high"));
+        return Err(ApiError::bad("priority must be low, normal or high"));
     }
     let actions = parse_actions(body)?;
     let expires_at = match text(body, "expires_in") {
-        Some(e) => Some(db::now() + duration(&e).ok_or_else(|| ApiError::bad("expires_in: z. B. 30s, 15m, 2h, 1d"))?),
+        Some(e) => Some(db::now() + duration(&e).ok_or_else(|| ApiError::bad("expires_in must look like 30s, 15m, 2h or 1d"))?),
         None => None,
     };
     let webhook = text(body, "webhook");
@@ -173,18 +173,18 @@ fn parse(body: &Value, s: &db::Sender, st: &St) -> Result<db::NewMsg, ApiError> 
 fn parse_body_bytes(headers: &HeaderMap, raw: &[u8]) -> Result<Value, ApiError> {
     let is_json = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"));
     let body: Value = if is_json {
-        serde_json::from_slice(raw).map_err(|e| ApiError::bad(format!("JSON nicht lesbar: {e}")))?
+        serde_json::from_slice(raw).map_err(|e| ApiError::bad(format!("invalid JSON: {e}")))?
     } else {
-        let pairs: Vec<(String, String)> = serde_urlencoded::from_bytes(raw).map_err(|e| ApiError::bad(format!("Formular nicht lesbar: {e}")))?;
+        let pairs: Vec<(String, String)> = serde_urlencoded::from_bytes(raw).map_err(|e| ApiError::bad(format!("invalid form body: {e}")))?;
         Value::Object(pairs.into_iter().map(|(k, v)| (k, Value::String(v))).collect())
     };
     if !body.is_object() {
-        return Err(ApiError::bad("erwartet werden Felder wie stream und title"));
+        return Err(ApiError::bad("expected fields such as stream and title"));
     }
     Ok(body)
 }
 
-/// Was der Absender von seiner Meldung sieht.
+/// What the sender sees of its own message.
 fn view(m: &db::Msg) -> Value {
     json!({
         "id": m.id,
@@ -201,8 +201,8 @@ pub struct WaitQuery {
     wait: Option<u64>,
 }
 
-/// Wartet, bis die Meldung nicht mehr offen ist oder die Wartezeit endet. Der Zustand liegt nur in der
-/// Datenbank, ein Neustart des Servers verliert deshalb nichts: der Absender fragt einfach erneut.
+/// Waits until the message is no longer open or the wait time is over. The state lives only in the
+/// database, so a server restart loses nothing: the sender simply asks again.
 async fn wait_for(st: &St, id: &str, sender_id: i64, wait: u64) -> Result<Option<db::Msg>, ApiError> {
     let end = Instant::now() + Duration::from_secs(wait.min(MAX_WAIT));
     loop {
@@ -236,33 +236,33 @@ pub async fn create(State(st): State<St>, Query(q): Query<WaitQuery>, req: Reque
     let is_multipart = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("multipart/form-data"));
 
     let (body, image_bytes): (Value, Option<Vec<u8>>) = if is_multipart {
-        let mut mp = Multipart::from_request(req, &st).await.map_err(|e| ApiError::bad(format!("Multipart nicht lesbar: {e}")))?;
+        let mut mp = Multipart::from_request(req, &st).await.map_err(|e| ApiError::bad(format!("invalid multipart body: {e}")))?;
         let mut map = Map::new();
         let mut img: Option<Vec<u8>> = None;
-        while let Some(field) = mp.next_field().await.map_err(|e| ApiError::bad(format!("Multipart-Feld nicht lesbar: {e}")))? {
+        while let Some(field) = mp.next_field().await.map_err(|e| ApiError::bad(format!("invalid multipart field: {e}")))? {
             let Some(name) = field.name().map(str::to_string) else { continue };
             if name == "image" {
-                let data = field.bytes().await.map_err(|e| ApiError::bad(format!("Bild nicht lesbar: {e}")))?;
+                let data = field.bytes().await.map_err(|e| ApiError::bad(format!("could not read the image: {e}")))?;
                 if !data.is_empty() {
                     if data.len() > images::MAX_IMAGE_BYTES {
-                        return Err(ApiError::bad("Bild ist größer als 5 MiB"));
+                        return Err(ApiError::bad("image is larger than 5 MiB"));
                     }
                     img = Some(data.to_vec());
                 }
             } else {
-                let val = field.text().await.map_err(|e| ApiError::bad(format!("Feld {name} nicht lesbar: {e}")))?;
+                let val = field.text().await.map_err(|e| ApiError::bad(format!("could not read field {name}: {e}")))?;
                 map.insert(name, Value::String(val));
             }
         }
         (Value::Object(map), img)
     } else {
-        let raw = axum::body::to_bytes(req.into_body(), MAX_BODY).await.map_err(|e| ApiError::bad(format!("Anfrage zu groß oder nicht lesbar: {e}")))?;
+        let raw = axum::body::to_bytes(req.into_body(), MAX_BODY).await.map_err(|e| ApiError::bad(format!("request too large or unreadable: {e}")))?;
         (parse_body_bytes(&headers, &raw)?, None)
     };
 
     let mut new = parse(&body, &s, &st)?;
     if let Some(ref bytes) = image_bytes {
-        let mime = images::detect_mime(bytes).ok_or_else(|| ApiError::bad("Bildformat nicht unterstützt (nur PNG, JPEG, WebP, GIF)"))?;
+        let mime = images::detect_mime(bytes).ok_or_else(|| ApiError::bad("unsupported image format (only PNG, JPEG, WebP, GIF)"))?;
         new.image_mime = Some(mime.to_string());
     }
 
@@ -285,9 +285,9 @@ pub async fn create(State(st): State<St>, Query(q): Query<WaitQuery>, req: Reque
     }
 
     st.changed.notify_waiters();
-    if let Some(stream) = stream.filter(|s| s.push != "aus") {
+    if let Some(stream) = stream.filter(|s| s.push != "off") {
         let preview: String = new.body.chars().take(160).collect();
-        push::notify(st.clone(), id.clone(), new.title.clone(), preview, stream.push == "leise", new.priority.clone());
+        push::notify(st.clone(), id.clone(), new.title.clone(), preview, stream.push == "silent", new.priority.clone());
     }
     let m = if let Some(w) = q.wait.filter(|w| *w > 0) {
         wait_for(&st, &id, s.id, w).await?
@@ -295,13 +295,13 @@ pub async fn create(State(st): State<St>, Query(q): Query<WaitQuery>, req: Reque
         let c = st.db.lock().unwrap();
         db::get(&c, &id)?
     }
-    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Meldung nicht gefunden"))?;
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "message not found"))?;
     let mut v = view(&m);
     v["url"] = json!(format!("{}/m/{}", st.cfg.base_url, m.id));
     Ok((if created { StatusCode::CREATED } else { StatusCode::OK }, Json(v)))
 }
 
-/// Ändert eine offene eigene Meldung (nur angegebene Felder werden ersetzt, kein neuer Push).
+/// Changes one of the sender's own open messages (only the given fields are replaced, no new push).
 pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: HeaderMap, raw: Bytes) -> Result<Json<Value>, ApiError> {
     let s = authenticate(&st, &headers)?;
     let patch = parse_body_bytes(&headers, &raw)?;
@@ -311,16 +311,16 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
         let c = st.db.lock().unwrap();
         let expired = db::expire_due(&c)?;
         let Some(cur) = db::get(&c, &id)?.filter(|m| m.sender_id == s.id) else {
-            return Err(ApiError::new(StatusCode::NOT_FOUND, "Meldung nicht gefunden"));
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "message not found"));
         };
         if cur.status != "open" {
-            return Err(ApiError::new(StatusCode::CONFLICT, format!("Meldung ist bereits {}", cur.status)));
+            return Err(ApiError::new(StatusCode::CONFLICT, format!("message is already {}", cur.status)));
         }
 
         let title = if obj.contains_key("title") {
-            let t = text(&patch, "title").ok_or_else(|| ApiError::bad("title darf nicht leer sein"))?;
+            let t = text(&patch, "title").ok_or_else(|| ApiError::bad("title must not be empty"))?;
             if t.chars().count() > 200 {
-                return Err(ApiError::bad("title ist länger als 200 Zeichen"));
+                return Err(ApiError::bad("title is longer than 200 characters"));
             }
             t
         } else {
@@ -330,7 +330,7 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
         let (body_txt, body_html) = if obj.contains_key("text") {
             let t = text(&patch, "text").unwrap_or_default();
             if t.len() > 20_000 {
-                return Err(ApiError::bad("text ist länger als 20000 Bytes"));
+                return Err(ApiError::bad("text is longer than 20000 bytes"));
             }
             (t.clone(), render_markdown(&t))
         } else {
@@ -341,7 +341,7 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
             let l = text(&patch, "link");
             if let Some(u) = &l {
                 if !(u.starts_with("https://") || u.starts_with("http://")) {
-                    return Err(ApiError::bad("link muss mit http:// oder https:// beginnen"));
+                    return Err(ApiError::bad("link must start with http:// or https://"));
                 }
             }
             l
@@ -354,7 +354,7 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
         let priority = if obj.contains_key("priority") {
             let p = text(&patch, "priority").unwrap_or_else(|| "normal".into());
             if !["low", "normal", "high"].contains(&p.as_str()) {
-                return Err(ApiError::bad("priority ist low, normal oder high"));
+                return Err(ApiError::bad("priority must be low, normal or high"));
             }
             p
         } else {
@@ -369,7 +369,7 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
 
         let expires_at = if obj.contains_key("expires_in") {
             match text(&patch, "expires_in") {
-                Some(e) => Some(db::now() + duration(&e).ok_or_else(|| ApiError::bad("expires_in: z. B. 30s, 15m, 2h, 1d"))?),
+                Some(e) => Some(db::now() + duration(&e).ok_or_else(|| ApiError::bad("expires_in must look like 30s, 15m, 2h or 1d"))?),
                 None => None,
             }
         } else {
@@ -401,7 +401,7 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
             image_mime: None,
         };
         db::update_open(&c, &id, &next)?;
-        (db::get(&c, &id)?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Meldung nicht gefunden"))?, expired)
+        (db::get(&c, &id)?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "message not found"))?, expired)
     };
     for em in expired {
         webhook::deliver(st.clone(), em);
@@ -412,16 +412,16 @@ pub async fn update(State(st): State<St>, Path(id): Path<String>, headers: Heade
     Ok(Json(v))
 }
 
-/// Hängt ein Bild an eine offene eigene Meldung an (PNG, JPEG, WebP, GIF, max. 5 MiB).
+/// Attaches an image to one of the sender's own open messages (PNG, JPEG, WebP, GIF, at most 5 MiB).
 pub async fn upload_image(State(st): State<St>, Path(id): Path<String>, headers: HeaderMap, raw: Bytes) -> Result<StatusCode, ApiError> {
     let s = authenticate(&st, &headers)?;
     {
         let c = st.db.lock().unwrap();
         let Some(cur) = db::get(&c, &id)?.filter(|m| m.sender_id == s.id) else {
-            return Err(ApiError::new(StatusCode::NOT_FOUND, "Meldung nicht gefunden"));
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "message not found"));
         };
         if cur.status != "open" {
-            return Err(ApiError::new(StatusCode::CONFLICT, format!("Meldung ist bereits {}", cur.status)));
+            return Err(ApiError::new(StatusCode::CONFLICT, format!("message is already {}", cur.status)));
         }
     }
     let mime = images::save(&st.cfg.data_dir, &id, &raw).map_err(ApiError::bad)?;
@@ -435,8 +435,8 @@ pub async fn upload_image(State(st): State<St>, Path(id): Path<String>, headers:
 
 pub async fn read(State(st): State<St>, Path(id): Path<String>, Query(q): Query<WaitQuery>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let s = authenticate(&st, &headers)?;
-    // Fremde Meldungen sehen aus wie nicht vorhandene.
-    let m = wait_for(&st, &id, s.id, q.wait.unwrap_or(0)).await?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Meldung nicht gefunden"))?;
+    // Other senders' messages look like missing ones.
+    let m = wait_for(&st, &id, s.id, q.wait.unwrap_or(0)).await?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "message not found"))?;
     Ok(Json(view(&m)))
 }
 
@@ -451,7 +451,7 @@ async fn close(st: St, id: String, headers: HeaderMap, status: &str) -> Result<J
     for em in expired {
         webhook::deliver(st.clone(), em);
     }
-    let m = m.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Meldung nicht gefunden"))?;
+    let m = m.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "message not found"))?;
     st.changed.notify_waiters();
     Ok(Json(view(&m)))
 }
@@ -469,8 +469,8 @@ mod tests {
 
     #[test]
     fn markdown_is_sanitized() {
-        let html = render_markdown("**fett** <script>alert(1)</script> [x](javascript:alert(1)) <img src=x onerror=alert(1)> [ok](https://example.test)");
-        assert!(html.contains("<strong>fett</strong>"));
+        let html = render_markdown("**bold** <script>alert(1)</script> [x](javascript:alert(1)) <img src=x onerror=alert(1)> [ok](https://example.test)");
+        assert!(html.contains("<strong>bold</strong>"));
         assert!(!html.contains("<script") && !html.contains("javascript:") && !html.contains("<img") && !html.contains("onerror"));
         assert!(html.contains("https://example.test"));
     }
@@ -482,6 +482,6 @@ mod tests {
         assert_eq!(duration("2h"), Some(7200));
         assert_eq!(duration("90"), Some(90));
         assert_eq!(duration("-5m"), None);
-        assert_eq!(duration("bald"), None);
+        assert_eq!(duration("soon"), None);
     }
 }

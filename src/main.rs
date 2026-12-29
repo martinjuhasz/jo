@@ -25,7 +25,7 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     if a.as_slice() == ["healthcheck"] {
-        // Für den HEALTHCHECK des Containers, der weder curl noch wget enthält.
+        // For the container's HEALTHCHECK; the image has neither curl nor wget.
         use std::io::{Read, Write};
         let port = env("JO_LISTEN").and_then(|l| l.rsplit(':').next().map(str::to_string)).unwrap_or_else(|| "8080".into());
         let ok = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))
@@ -40,7 +40,7 @@ async fn main() {
         std::process::exit(if ok { 0 } else { 1 });
     }
     let st = AppState::new(config()).unwrap_or_else(|e| {
-        eprintln!("Start fehlgeschlagen: {e}");
+        eprintln!("Startup failed: {e}");
         std::process::exit(1)
     });
     match a.as_slice() {
@@ -59,9 +59,9 @@ async fn main() {
             }
             let c = st.db.lock().unwrap();
             match db::create_sender(&c, name, &streams, &hooks) {
-                Ok((_, token)) => println!("Absender {name} angelegt. Der Token wird nur jetzt angezeigt:\n{token}"),
+                Ok((_, token)) => println!("Sender {name} created. The token is shown only once:\n{token}"),
                 Err(e) => {
-                    eprintln!("Fehler: {e}");
+                    eprintln!("Error: {e}");
                     std::process::exit(1)
                 }
             }
@@ -69,13 +69,13 @@ async fn main() {
         ["sender", "list"] => {
             let c = st.db.lock().unwrap();
             for (name, streams, revoked) in db::list_senders(&c).unwrap() {
-                println!("{name}\t{streams}\t{}", if revoked { "widerrufen" } else { "aktiv" });
+                println!("{name}\t{streams}\t{}", if revoked { "revoked" } else { "active" });
             }
         }
         ["sender", "revoke", name] => {
             let c = st.db.lock().unwrap();
             let n = db::revoke_sender(&c, name).unwrap();
-            println!("{}", if n > 0 { "widerrufen" } else { "kein aktiver Absender mit diesem Namen" });
+            println!("{}", if n > 0 { "revoked" } else { "no active sender with that name" });
         }
         _ => usage(),
     }
@@ -84,10 +84,10 @@ async fn main() {
 async fn serve(st: jo::St) {
     let addr = env("JO_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| {
-        eprintln!("Kann {addr} nicht öffnen: {e}");
+        eprintln!("Cannot listen on {addr}: {e}");
         std::process::exit(1)
     });
-    println!("Jo läuft auf {addr}, öffentlich {}", st.cfg.base_url);
+    println!("Jo is listening on {addr}, public URL {}", st.cfg.base_url);
     jo::spawn_expiry(st.clone());
     axum::serve(listener, jo::router(st))
         .with_graceful_shutdown(async {

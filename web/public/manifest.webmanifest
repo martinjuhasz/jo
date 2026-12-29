@@ -1,8 +1,8 @@
 {
   "name": "Jo",
   "short_name": "Jo",
-  "description": "Posteingang für Meldungen und Rückfragen",
-  "lang": "de",
+  "description": "Inbox for messages and questions",
+  "lang": "en",
   "id": "/",
   "start_url": "/",
   "scope": "/",

@@ -27,12 +27,14 @@ Mit Bild (Multipart oder separat per `PUT`):
 
 ```sh
 curl -H "Authorization: Bearer $JO_TOKEN" \
-  -F stream=kameras -F title="Bewegung an der Haustür" -F image=@snap.jpg \
+  -F stream=cameras -F title="Bewegung an der Haustür" -F image=@snap.jpg \
   https://jo.example.com/api/v1/messages
 ```
 
 Die Antwort: `{"id":"…","status":"answered","answer":{"action":"Neu starten","selected":[],"text":null},…}`.
 `status` ist `open`, `answered`, `expired`, `resolved` oder `withdrawn`. Abgelaufen ist nie eine Zustimmung.
+Eine Meldung ohne Auswahl wird mit der Aktion `read` beantwortet, sobald sie als gelesen markiert ist.
+Die App gibt es auf Englisch und Deutsch; Fehlermeldungen der API und die Ausgaben der CLI sind englisch.
 
 | Feld | Bedeutung |
 |---|---|
@@ -115,6 +117,7 @@ Der VAPID-Schlüssel für Web Push entsteht beim ersten Start und liegt in der D
 ```sh
 scripts/dev.sh        # baut die Oberfläche, startet auf localhost:8080, Anmeldung ohne OIDC
 cargo test
+(cd web && pnpm test)
 ```
 
 `JO_DEV_LOGIN=1` schaltet die Anmeldung ab und gehört nie auf einen erreichbaren Server.

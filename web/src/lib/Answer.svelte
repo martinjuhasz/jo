@@ -1,7 +1,8 @@
 <script>
-  // Alle Antwortmöglichkeiten einer Meldung, wie sie auf der farbigen Karte stehen.
-  // Eine Antwort gilt erst, wenn der Server sie bestätigt hat; scheitert das Senden, bleibt sie sichtbar stehen.
+  // Every way to answer a message, as shown on the coloured card.
+  // An answer only counts once the server has confirmed it; if sending fails, it stays visible.
   import { api, Offline } from './api.js';
+  import { t } from './i18n.svelte.js';
   import { describeAnswer, go } from './store.svelte.js';
   import Icon from './Icon.svelte';
 
@@ -31,24 +32,24 @@
   }
 
   async function send(payload) {
-    // Dieselbe answer_id bei jedem Versuch: ein zweiter Tipp oder "Erneut senden" bleibt dieselbe Antwort.
+    // The same answer_id on every attempt: a second tap or "Send again" stays the same answer.
     pending = pending && pending.sent === JSON.stringify(payload) ? pending : { id: newId(), payload, sent: JSON.stringify(payload) };
     phase = 'sending';
     error = '';
     try {
       const done = await api(`/api/app/messages/${msg.id}/answer`, { method: 'POST', body: { answer_id: pending.id, ...payload } });
-      settle(`Geantwortet: ${describeAnswer(done.answer)}`, done);
+      settle(t('youAnswered', { answer: describeAnswer(done.answer, done) }), done);
     } catch (e) {
       if (e instanceof Offline) {
         phase = 'failed';
       } else if (e.status === 409 && e.data && e.data.message) {
         const m = e.data.message;
-        settle(m.status === 'answered' ? `Schon beantwortet: ${describeAnswer(m.answer)}` : m.status === 'resolved' ? 'Inzwischen vom Absender erledigt' : 'Vom Absender zurückgezogen', m);
+        settle(m.status === 'answered' ? t('alreadyAnswered', { answer: describeAnswer(m.answer, m) }) : m.status === 'resolved' ? t('resolvedMeanwhile') : t('withdrawnBySender'), m);
       } else if (e.status === 410) {
-        settle('Abgelaufen, die Antwort zählt nicht mehr', e.data && e.data.message);
+        settle(t('expiredAnswerVoid'), e.data && e.data.message);
       } else if (e.status === 401) {
         phase = 'failed';
-        error = 'Nicht mehr angemeldet.';
+        error = t('signedOut');
       } else {
         phase = 'idle';
         error = e.message;
@@ -77,18 +78,18 @@
     <p class="note" role="status"><span class="tick"><Icon name="check" size={18} width={2.6} /></span>{note}</p>
   {:else if phase === 'failed'}
     <p class="warn" role="alert">
-      <strong>Nicht gesendet: {describeAnswer({ action: pending.payload.action, selected: pending.payload.selected, text: pending.payload.text }) || 'Gelesen'}</strong><br />
-      {error || 'Server nicht erreichbar. Die Antwort zählt erst, wenn er sie bestätigt hat.'}
+      <strong>{t('notSent', { answer: describeAnswer({ action: pending.payload.action, selected: pending.payload.selected, text: pending.payload.text }) || t('read') })}</strong><br />
+      {error || t('offlineAnswerPending')}
     </p>
     <div class="row">
-      <button class="btn soft" onclick={() => ((phase = 'idle'), (pending = null))}>Verwerfen</button>
-      <button class="btn dark wide" onclick={() => send(pending.payload)}>Erneut senden</button>
+      <button class="btn soft" onclick={() => ((phase = 'idle'), (pending = null))}>{t('discard')}</button>
+      <button class="btn dark wide" onclick={() => send(pending.payload)}>{t('resend')}</button>
     </div>
   {:else if confirm}
-    <p class="warn"><strong>Wirklich „{confirm}“ antworten?</strong><br />Lässt sich nicht zurücknehmen.</p>
+    <p class="warn"><strong>{t('confirmAnswer', { label: confirm })}</strong><br />{t('cannotUndo')}</p>
     <div class="row">
-      <button class="btn soft" onclick={() => (confirm = null)} disabled={phase === 'sending'}>Abbrechen</button>
-      <button class="btn dark wide danger" onclick={() => send({ action: confirm })} disabled={phase === 'sending'}>Bestätigen</button>
+      <button class="btn soft" onclick={() => (confirm = null)} disabled={phase === 'sending'}>{t('cancel')}</button>
+      <button class="btn dark wide danger" onclick={() => send({ action: confirm })} disabled={phase === 'sending'}>{t('confirm')}</button>
     </div>
   {:else if buttons.length}
     <div class={['row', { stack: buttons.length > 2 }]}>
@@ -100,7 +101,7 @@
     <form onsubmit={submit}>
       {#if select}
         <fieldset>
-          <legend>{select.multiple ? 'Mehrere möglich' : 'Eine Antwort'}{shown.length < options.length ? ` · ${shown.length} von ${options.length}` : ''}</legend>
+          <legend>{select.multiple ? t('chooseSeveral') : t('chooseOne')}{shown.length < options.length ? ` · ${t('shownOf', { shown: shown.length, total: options.length })}` : ''}</legend>
           {#each shown as o (o)}
             <label class="opt">
               <span>{o}</span>
@@ -112,17 +113,17 @@
             </label>
           {/each}
           {#if shown.length < options.length}
-            <a class="more" href="/m/{msg.id}" onclick={(e) => (e.preventDefault(), go(`/m/${msg.id}`))}>Alle {options.length} anzeigen <Icon name="chevron" size={16} width={2.4} /></a>
+            <a class="more" href="/m/{msg.id}" onclick={(e) => (e.preventDefault(), go(`/m/${msg.id}`))}>{t('showAll', { count: options.length })} <Icon name="chevron" size={16} width={2.4} /></a>
           {/if}
         </fieldset>
       {/if}
       {#if actions.text}
-        <input class="field" type="text" bind:value={text} aria-label={select ? 'Anmerkung' : 'Antwort'} placeholder={select ? 'Anmerkung, optional' : 'Antwort schreiben'} maxlength="2000" enterkeyhint="send" />
+        <input class="field" type="text" bind:value={text} aria-label={select ? t('note') : t('answer')} placeholder={select ? t('noteOptional') : t('writeAnswer')} maxlength="2000" enterkeyhint="send" />
       {/if}
-      <button class="btn dark full" type="submit" disabled={!canSend || phase === 'sending'}>{phase === 'sending' ? 'Sendet …' : 'Antwort senden'}</button>
+      <button class="btn dark full" type="submit" disabled={!canSend || phase === 'sending'}>{phase === 'sending' ? t('sending') : t('sendAnswer')}</button>
     </form>
   {:else}
-    <button class="btn dark full" onclick={() => send({})} disabled={phase === 'sending'}>Gelesen</button>
+    <button class="btn dark full" onclick={() => send({})} disabled={phase === 'sending'}>{t('read')}</button>
   {/if}
   {#if error && phase === 'idle'}<p class="warn" role="alert">{error}</p>{/if}
 </div>

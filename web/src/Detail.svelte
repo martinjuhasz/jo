@@ -2,6 +2,7 @@
   import Card from './lib/Card.svelte';
   import Icon from './lib/Icon.svelte';
   import { api, Offline } from './lib/api.js';
+  import { t } from './lib/i18n.svelte.js';
   import { app, describeAnswer, go, refresh, removeMessage } from './lib/store.svelte.js';
 
   let { id } = $props();
@@ -13,10 +14,10 @@
     try {
       msg = await api(`/api/app/messages/${id}`);
     } catch (e) {
-      // Ohne Server bleibt, was vom letzten Stand des Posteingangs noch da ist.
+      // Without the server, fall back to what the last inbox state still holds.
       msg = (app.data && app.data.messages.find((m) => m.id === id)) || null;
-      if (e instanceof Offline) problem = msg ? '' : 'Server nicht erreichbar, diese Meldung ist nicht gespeichert.';
-      else if (e.status === 404) problem = 'Diese Meldung gibt es nicht mehr.';
+      if (e instanceof Offline) problem = msg ? '' : t('messageNotSaved');
+      else if (e.status === 404) problem = t('messageGone');
       else if (e.status !== 401) problem = e.message;
     }
   }
@@ -29,12 +30,12 @@
     !msg || msg.status === 'open'
       ? ''
       : msg.status === 'answered'
-        ? `Beantwortet: ${describeAnswer(msg.answer)}`
+        ? t('answeredWith', { answer: describeAnswer(msg.answer, msg) })
         : msg.status === 'expired'
-          ? 'Abgelaufen, keine Antwort'
+          ? t('expiredNoAnswer')
           : msg.status === 'resolved'
-            ? 'Vom Absender als erledigt gemeldet'
-            : 'Vom Absender zurückgezogen',
+            ? t('resolvedBySender')
+            : t('withdrawnBySender'),
   );
 
   function done() {
@@ -50,7 +51,7 @@
   }
 </script>
 
-<a class="back muted" href="/" onclick={back}><Icon name="back" size={16} width={2.4} />Zurück</a>
+<a class="back muted" href="/" onclick={back}><Icon name="back" size={16} width={2.4} />{t('back')}</a>
 
 {#if msg}
   <Card {msg} linked={false} onDone={done} />
@@ -61,11 +62,11 @@
     </a>
   {/if}
   {#if msg.body_html}
-    <!-- Vom Server gerendertes und bereinigtes Markdown des Absenders. -->
+    <!-- The sender's Markdown, rendered and sanitised by the server. -->
     <div class="body">{@html msg.body_html}</div>
   {/if}
   {#if msg.link}
-    <a class="link" href={msg.link} target="_blank" rel="noopener noreferrer"><span>{new URL(msg.link).host} öffnen</span><Icon name="out" size={16} width={2.4} /></a>
+    <a class="link" href={msg.link} target="_blank" rel="noopener noreferrer"><span>{t('openHost', { host: new URL(msg.link).host })}</span><Icon name="out" size={16} width={2.4} /></a>
   {/if}
 {:else if problem}
   <p class="state">{problem}</p>

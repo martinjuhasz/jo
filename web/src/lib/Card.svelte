@@ -1,6 +1,7 @@
 <script>
   import Answer from './Answer.svelte';
   import Icon from './Icon.svelte';
+  import { t } from './i18n.svelte.js';
   import { clock, go, hasActions, remaining, streamOf } from './store.svelte.js';
 
   let { msg, limit = 0, linked = true, onDone = () => {} } = $props();
@@ -11,7 +12,7 @@
 
 <article class="card" style="background: {stream.color}">
   <header>
-    <span class="who">{stream.name}{hasActions(msg) ? ' fragt' : ''}</span>
+    <span class="who">{hasActions(msg) ? t('streamAsks', { stream: stream.name }) : stream.name}</span>
     <span class="when">
       {#if msg.expires_at && msg.status === 'open'}<Icon name="clock" size={14} width={2.4} />{remaining(msg.expires_at)}{:else}{clock(msg.created_at)}{/if}
     </span>
@@ -26,7 +27,7 @@
     {/if}
   {:else}
     <h1 class={['title', { big }]}>{msg.title}</h1>
-    <p class="by">von {msg.sender} · {clock(msg.created_at)}</p>
+    <p class="by">{t('fromSender', { sender: msg.sender })} · {clock(msg.created_at)}</p>
   {/if}
   {#if msg.status === 'open'}
     <div class="actions"><Answer {msg} color={stream.color} {limit} {onDone} /></div>
@@ -39,7 +40,7 @@
     padding: 18px;
     border-radius: 28px;
     color: var(--ink);
-    /* Formularelemente auf der farbigen Karte immer hell zeichnen. */
+    /* Always draw form controls on the coloured card in the light scheme. */
     color-scheme: light;
     display: flex;
     flex-direction: column;

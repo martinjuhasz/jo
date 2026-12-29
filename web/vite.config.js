@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-// Im Entwicklungsmodus leitet Vite alles, was der Server beantwortet, an ihn weiter.
+// In development Vite forwards everything the server answers to it.
 const target = process.env.JO_SERVER || 'http://localhost:8080';
 
 export default defineConfig({

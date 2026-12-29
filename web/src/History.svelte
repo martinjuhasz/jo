@@ -1,6 +1,7 @@
 <script>
   import Icon from './lib/Icon.svelte';
   import { api, Offline } from './lib/api.js';
+  import { t } from './lib/i18n.svelte.js';
   import { app, clock, describeAnswer, go, streamOf } from './lib/store.svelte.js';
 
   let stream = $state('');
@@ -12,11 +13,11 @@
 
   const streams = $derived(app.data ? app.data.streams : []);
   const statuses = [
-    { id: '', label: 'Alle' },
-    { id: 'answered', label: 'Beantwortet' },
-    { id: 'expired', label: 'Abgelaufen' },
-    { id: 'resolved', label: 'Erledigt' },
-    { id: 'withdrawn', label: 'Zurückgezogen' },
+    { id: '', key: 'all' },
+    { id: 'answered', key: 'statusAnswered' },
+    { id: 'expired', key: 'statusExpired' },
+    { id: 'resolved', key: 'statusResolved' },
+    { id: 'withdrawn', key: 'statusWithdrawn' },
   ];
 
   async function load(append = false) {
@@ -31,7 +32,7 @@
       items = append ? [...items, ...r.messages] : r.messages;
       hasMore = !!r.has_more;
     } catch (e) {
-      problem = e instanceof Offline ? 'Server nicht erreichbar.' : e.message;
+      problem = e instanceof Offline ? t('offline') : e.message;
     }
     loading = false;
   }
@@ -43,20 +44,20 @@
   });
 
   function statusText(m) {
-    if (m.status === 'answered') return describeAnswer(m.answer) || 'Beantwortet';
-    if (m.status === 'expired') return 'Abgelaufen';
-    if (m.status === 'resolved') return 'Erledigt';
-    if (m.status === 'withdrawn') return 'Zurückgezogen';
+    if (m.status === 'answered') return describeAnswer(m.answer, m) || t('statusAnswered');
+    if (m.status === 'expired') return t('statusExpired');
+    if (m.status === 'resolved') return t('statusResolved');
+    if (m.status === 'withdrawn') return t('statusWithdrawn');
     return m.status;
   }
 </script>
 
 <header class="top">
-  <h1>Verlauf</h1>
+  <h1>{t('history')}</h1>
 </header>
 
-<div class="filters" role="group" aria-label="Stream filtern">
-  <button class={['chip-btn', { on: stream === '' }]} onclick={() => (stream = '')}>Alle</button>
+<div class="filters" role="group" aria-label={t('filterStream')}>
+  <button class={['chip-btn', { on: stream === '' }]} onclick={() => (stream = '')}>{t('all')}</button>
   {#each streams as s (s.id)}
     <button class={['chip-btn', { on: stream === s.id }]} onclick={() => (stream = s.id)}>
       <span class="dot" style="background: {s.color}"></span>{s.name}
@@ -64,18 +65,18 @@
   {/each}
 </div>
 
-<div class="filters" role="group" aria-label="Status filtern">
+<div class="filters" role="group" aria-label={t('filterStatus')}>
   {#each statuses as st (st.id)}
-    <button class={['chip-btn', { on: status === st.id }]} onclick={() => (status = st.id)}>{st.label}</button>
+    <button class={['chip-btn', { on: status === st.id }]} onclick={() => (status = st.id)}>{t(st.key)}</button>
   {/each}
 </div>
 
 {#if problem}
   <p class="muted small none">{problem}</p>
 {:else if loading && !items.length}
-  <p class="muted small none">Lädt …</p>
+  <p class="muted small none">{t('loading')}</p>
 {:else if !items.length}
-  <p class="muted small none">Noch keine abgeschlossenen Meldungen.</p>
+  <p class="muted small none">{t('noHistory')}</p>
 {:else}
   <div class="list">
     {#each items as m (m.id)}
@@ -95,7 +96,7 @@
   </div>
   {#if hasMore}
     <div class="more">
-      <button class="pill" onclick={() => load(true)} disabled={loading}>{loading ? 'Lädt …' : 'Mehr laden'}</button>
+      <button class="pill" onclick={() => load(true)} disabled={loading}>{loading ? t('loading') : t('loadMore')}</button>
     </div>
   {/if}
 {/if}

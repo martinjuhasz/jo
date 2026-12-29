@@ -1,4 +1,6 @@
-/** Der Server war nicht zu erreichen: kein Netz, kein VPN oder der Proxy davor meldet ihn als weg. */
+import { t } from './i18n.svelte.js';
+
+/** The server could not be reached: no network, no VPN, or the proxy in front reports it as gone. */
 export class Offline extends Error {}
 
 export async function api(path, { method = 'GET', body } = {}) {
@@ -14,7 +16,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   if ([502, 503, 504].includes(res.status)) throw new Offline();
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
-    const err = new Error((data && data.error) || `Fehler ${res.status}`);
+    const err = new Error((data && data.error) || t('errorStatus', { status: res.status }));
     err.status = res.status;
     err.data = data;
     throw err;

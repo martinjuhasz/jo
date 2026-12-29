@@ -20,7 +20,7 @@ pub fn hash(s: &str) -> String {
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS streams(
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, push TEXT NOT NULL DEFAULT 'laut',
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, push TEXT NOT NULL DEFAULT 'loud',
   color TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS senders(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
@@ -60,19 +60,20 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     c.pragma_update(None, "synchronous", "NORMAL")?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     c.execute_batch(SCHEMA)?;
-    // Bestehende Datenbanken aus v0.1.0 behutsam erweitern.
+    // Extend existing databases from v0.1.0 gently.
     ensure_column(&c, "messages", "webhook", "TEXT")?;
     ensure_column(&c, "messages", "webhook_secret", "TEXT")?;
     ensure_column(&c, "messages", "image_mime", "TEXT")?;
     ensure_column(&c, "senders", "inbound", "TEXT")?;
+    migrate(&c)?;
     let n: i64 = c.query_row("SELECT count(*) FROM streams", [], |r| r.get(0))?;
     if n == 0 {
         for (i, (id, push, color)) in [
-            ("server", "laut", "#ff8577"),
-            ("agents", "laut", "#9d8cff"),
-            ("kameras", "leise", "#ffc857"),
-            ("backups", "leise", "#6ee7b7"),
-            ("updates", "aus", "#5cc8ff"),
+            ("server", "loud", "#ff8577"),
+            ("agents", "loud", "#9d8cff"),
+            ("cameras", "silent", "#ffc857"),
+            ("backups", "silent", "#6ee7b7"),
+            ("updates", "off", "#5cc8ff"),
         ]
         .iter()
         .enumerate()
@@ -81,6 +82,22 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
         }
     }
     Ok(c)
+}
+
+/// Brings an older database up to date. `user_version` counts the steps already applied.
+fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        // Stored values used to be German. A database created back then keeps 'laut' as the column
+        // default, which does not matter because every insert names the push mode.
+        c.execute_batch(
+            "UPDATE streams SET push = CASE push WHEN 'laut' THEN 'loud' WHEN 'leise' THEN 'silent' WHEN 'aus' THEN 'off' ELSE push END;
+             UPDATE messages SET answer = json_set(answer, '$.action', 'read')
+               WHERE actions = '{}' AND json_extract(answer, '$.action') = 'Gelesen';
+             PRAGMA user_version = 1;",
+        )?;
+    }
+    Ok(())
 }
 
 pub fn get_setting(c: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
@@ -108,7 +125,7 @@ pub fn stream(c: &Connection, id: &str) -> rusqlite::Result<Option<Stream>> {
 }
 pub fn create_stream(c: &Connection, id: &str, name: &str, push: &str, color: &str) -> Result<Stream, String> {
     if stream(c, id).map_err(|e| e.to_string())?.is_some() {
-        return Err(format!("Stream {id} existiert bereits"));
+        return Err(format!("stream {id} already exists"));
     }
     let pos: i64 = c.query_row("SELECT COALESCE(MAX(pos), -1) + 1 FROM streams", [], |r| r.get(0)).map_err(|e| e.to_string())?;
     c.execute("INSERT INTO streams(id,name,push,color,pos) VALUES(?1,?2,?3,?4,?5)", params![id, name, push, color, pos]).map_err(|e| e.to_string())?;
@@ -124,13 +141,13 @@ pub fn update_stream(c: &Connection, id: &str, name: &str, push: &str, color: &s
 pub fn delete_stream(c: &Connection, id: &str) -> Result<bool, String> {
     let used: i64 = c.query_row("SELECT count(*) FROM messages WHERE stream=?1", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
     if used > 0 {
-        return Err("Stream hat noch Meldungen im Posteingang oder Verlauf".into());
+        return Err("stream still has messages in the inbox or history".into());
     }
     let n = c.execute("DELETE FROM streams WHERE id=?1", [id]).map_err(|e| e.to_string())?;
     Ok(n > 0)
 }
 
-// ---------- Absender ----------
+// ---------- Senders ----------
 pub struct Sender {
     pub id: i64,
     pub name: String,
@@ -144,7 +161,7 @@ pub struct SenderInfo {
     pub name: String,
     pub streams: Vec<String>,
     pub hooks: Vec<String>,
-    /// Zuordnung für den Webhook-Eingang, so wie eingegeben (JSON).
+    /// Mapping for incoming webhooks, exactly as entered (JSON).
     pub inbound: Option<String>,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
@@ -153,16 +170,16 @@ pub struct SenderInfo {
 
 pub fn create_sender(c: &Connection, name: &str, streams: &[String], hooks: &[String]) -> Result<(i64, String), String> {
     if name.is_empty() || streams.is_empty() {
-        return Err("Name und mindestens ein Stream sind nötig".into());
+        return Err("a name and at least one stream are required".into());
     }
     for s in streams {
         if stream(c, s).map_err(|e| e.to_string())?.is_none() {
-            return Err(format!("Stream {s} gibt es nicht"));
+            return Err(format!("stream {s} does not exist"));
         }
     }
     for h in hooks {
         if !(h.starts_with("https://") || h.starts_with("http://")) {
-            return Err(format!("Webhook-Präfix muss mit http:// oder https:// beginnen: {h}"));
+            return Err(format!("webhook prefix must start with http:// or https://: {h}"));
         }
     }
     let token = format!("jo_{}", random_id(32));
@@ -176,16 +193,16 @@ pub fn create_sender(c: &Connection, name: &str, streams: &[String], hooks: &[St
 
 pub fn update_sender(c: &Connection, id: i64, streams: &[String], hooks: &[String]) -> Result<Option<SenderInfo>, String> {
     if streams.is_empty() {
-        return Err("Mindestens ein Stream ist nötig".into());
+        return Err("at least one stream is required".into());
     }
     for s in streams {
         if stream(c, s).map_err(|e| e.to_string())?.is_none() {
-            return Err(format!("Stream {s} gibt es nicht"));
+            return Err(format!("stream {s} does not exist"));
         }
     }
     for h in hooks {
         if !(h.starts_with("https://") || h.starts_with("http://")) {
-            return Err(format!("Webhook-Präfix muss mit http:// oder https:// beginnen: {h}"));
+            return Err(format!("webhook prefix must start with http:// or https://: {h}"));
         }
     }
     let n = c
@@ -256,7 +273,7 @@ pub fn revoke_sender_by_id(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("UPDATE senders SET revoked_at=?1 WHERE id=?2 AND revoked_at IS NULL", params![now(), id])
 }
 
-// ---------- Meldungen ----------
+// ---------- Messages ----------
 #[derive(Serialize, Clone)]
 pub struct Msg {
     pub id: String,
@@ -398,7 +415,7 @@ pub fn insert(c: &Connection, sender_id: i64, m: &NewMsg) -> rusqlite::Result<St
     Ok(id)
 }
 
-/// Gleicher Schlüssel oder PATCH, Meldung noch offen: Inhalt ersetzen statt neu anlegen.
+/// Same key or PATCH, message still open: replace the content instead of creating a new one.
 pub fn update_open(c: &Connection, id: &str, m: &NewMsg) -> rusqlite::Result<usize> {
     c.execute(
         "UPDATE messages SET stream=?2,title=?3,body=?4,body_html=?5,link=?6,value=?7,priority=?8,actions=?9,expires_at=?10,webhook=?11,webhook_secret=?12,image_mime=COALESCE(?13, image_mime),updated_at=?14
@@ -426,7 +443,7 @@ pub fn set_image_mime(c: &Connection, id: &str, sender_id: i64, mime: Option<&st
     c.execute("UPDATE messages SET image_mime=?3, updated_at=?4 WHERE id=?1 AND sender_id=?2 AND status='open'", params![id, sender_id, mime, now()])
 }
 
-/// Setzt abgelaufene Meldungen auf "expired" und liefert alle neu abgelaufenen zurück (z. B. für Webhooks).
+/// Marks overdue messages as "expired" and returns the newly expired ones (e.g. for webhooks).
 pub fn expire_due(c: &Connection) -> rusqlite::Result<Vec<Msg>> {
     let t = now();
     let mut q = c.prepare("SELECT id FROM messages WHERE status='open' AND expires_at IS NOT NULL AND expires_at<=?1")?;
@@ -446,20 +463,20 @@ pub fn expire_due(c: &Connection) -> rusqlite::Result<Vec<Msg>> {
     Ok(expired)
 }
 
-/// Absender zieht zurück ("withdrawn") oder meldet erledigt ("resolved"). Nur offene Meldungen.
+/// The sender withdraws ("withdrawn") or reports done ("resolved"). Open messages only.
 pub fn close(c: &Connection, id: &str, sender_id: i64, status: &str) -> rusqlite::Result<usize> {
     c.execute("UPDATE messages SET status=?3, updated_at=?4 WHERE id=?1 AND sender_id=?2 AND status='open'", params![id, sender_id, status, now()])
 }
 
 pub enum Answered {
     Ok(Msg),
-    /// Eine andere Antwort war schneller; die gültige steht in der Meldung.
+    /// Another answer was faster; the valid one is in the message.
     Conflict(Msg),
     Expired(Msg),
     NotFound,
 }
 
-/// Genau eine Antwort zählt: ein einziges UPDATE, das nur auf einer offenen, nicht abgelaufenen Meldung greift.
+/// Exactly one answer counts: a single UPDATE that only matches an open, unexpired message.
 pub fn answer(c: &Connection, id: &str, answer_id: &str, answer: &Value) -> rusqlite::Result<(Answered, bool)> {
     let t = now();
     let n = c.execute(
@@ -480,10 +497,10 @@ pub fn answer(c: &Connection, id: &str, answer_id: &str, answer: &Value) -> rusq
 }
 
 pub fn badge(c: &Connection) -> rusqlite::Result<i64> {
-    c.query_row("SELECT count(*) FROM messages m JOIN streams s ON s.id=m.stream WHERE m.status='open' AND s.push<>'aus'", [], |r| r.get(0))
+    c.query_row("SELECT count(*) FROM messages m JOIN streams s ON s.id=m.stream WHERE m.status='open' AND s.push<>'off'", [], |r| r.get(0))
 }
 
-// ---------- Push-Anmeldungen ----------
+// ---------- Push subscriptions ----------
 #[derive(Serialize, Clone)]
 pub struct Sub {
     pub endpoint: String,
@@ -536,7 +553,7 @@ pub fn sub_result(c: &Connection, endpoint: &str, ok: bool, gone: bool, error: O
     Ok(())
 }
 
-// ---------- Sitzungen ----------
+// ---------- Sessions ----------
 pub fn create_session(c: &Connection) -> rusqlite::Result<String> {
     let id = random_id(32);
     let t = now();
@@ -549,4 +566,34 @@ pub fn session_valid(c: &Connection, id: &str) -> rusqlite::Result<bool> {
 }
 pub fn delete_session(c: &Connection, id: &str) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM sessions WHERE id_hash=?1", [hash(id)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn german_values_are_migrated() {
+        let dir = std::env::temp_dir().join(format!("jo-test-migrate-{}", random_id(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("jo.db");
+        {
+            let c = open(&path).unwrap();
+            c.execute_batch(
+                "UPDATE streams SET push = CASE id WHEN 'server' THEN 'laut' WHEN 'backups' THEN 'leise' ELSE 'aus' END;
+                 INSERT INTO senders(id,name,token_hash,streams,created_at) VALUES(1,'s','h','[]',0);
+                 INSERT INTO messages(id,stream,sender_id,title,status,created_at,updated_at,answer)
+                   VALUES('info','server',1,'t','answered',0,0,'{\"action\":\"Gelesen\",\"selected\":[],\"text\":null}');
+                 INSERT INTO messages(id,stream,sender_id,title,actions,status,created_at,updated_at,answer)
+                   VALUES('button','server',1,'t','{\"buttons\":[{\"label\":\"Gelesen\",\"danger\":false}]}','answered',0,0,'{\"action\":\"Gelesen\",\"selected\":[],\"text\":null}');
+                 PRAGMA user_version = 0;",
+            )
+            .unwrap();
+        }
+        let c = open(&path).unwrap();
+        let push = |id: &str| stream(&c, id).unwrap().unwrap().push;
+        assert_eq!((push("server"), push("backups"), push("updates")), ("loud".into(), "silent".into(), "off".into()));
+        assert_eq!(get(&c, "info").unwrap().unwrap().answer.unwrap()["action"], "read");
+        assert_eq!(get(&c, "button").unwrap().unwrap().answer.unwrap()["action"], "Gelesen", "a sender's own button label stays as it is");
+    }
 }

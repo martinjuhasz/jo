@@ -21,13 +21,21 @@ CI runs these. The web app must be built first because it is embedded in the
 binary.
 
 ```sh
-(cd web && pnpm install && pnpm build)
+(cd web && pnpm install && pnpm build && pnpm test)
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
 `tests/flow.rs` runs against a real server on a free port. New behaviour should
-come with a test there. Code comments and interface texts are in German.
+come with a test there.
+
+## Language
+
+Code, comments, commit messages, API errors and CLI output are in English. The
+web app takes its texts from `web/src/locales`: `en.js` is the source, `de.js`
+the German translation, and `pnpm test` checks that both have the same keys and
+placeholders. To add a language, add a file there and register it in
+`web/src/lib/i18n.svelte.js` and `web/src/locales/locales.test.js`.
 
 ## Pull requests
 

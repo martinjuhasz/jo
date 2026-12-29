@@ -5,6 +5,7 @@
   import Inbox from './Inbox.svelte';
   import Settings from './Settings.svelte';
   import Icon from './lib/Icon.svelte';
+  import { formatLocale, i18n, t } from './lib/i18n.svelte.js';
   import { app, go, refresh } from './lib/store.svelte.js';
 
   let scroller = $state(null);
@@ -86,13 +87,16 @@
   }
 
   const detail = $derived(app.route.startsWith('/m/') ? decodeURIComponent(app.route.slice(3)) : null);
-  const tab = $derived(detail ? '' : app.route === '/einstellungen' ? 'settings' : app.route === '/verlauf' ? 'history' : 'inbox');
-  const since = $derived(app.staleSince ? new Date(app.staleSince).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '');
+  const tab = $derived(detail ? '' : app.route === '/settings' ? 'settings' : app.route === '/history' ? 'history' : 'inbox');
+  const since = $derived(app.staleSince ? new Date(app.staleSince).toLocaleTimeString(formatLocale(), { hour: '2-digit', minute: '2-digit' }) : '');
   const tabs = [
-    { id: 'inbox', path: '/', label: 'Posteingang', icon: 'inbox' },
-    { id: 'history', path: '/verlauf', label: 'Verlauf', icon: 'clock' },
-    { id: 'settings', path: '/einstellungen', label: 'Einstellungen', icon: 'sliders' },
+    { id: 'inbox', path: '/', icon: 'inbox' },
+    { id: 'history', path: '/history', icon: 'clock' },
+    { id: 'settings', path: '/settings', icon: 'sliders' },
   ];
+  $effect(() => {
+    document.documentElement.lang = i18n.locale;
+  });
 </script>
 
 <div class="shell">
@@ -100,7 +104,7 @@
     {#if pull > 0}
       <div class="ptr" style="height: {pull}px" role="status">
         <span class="muted small">
-          {reloading ? 'Lädt neu …' : pull >= PULL_THRESHOLD ? 'Loslassen zum Neuladen' : 'Ziehen zum Aktualisieren'}
+          {reloading ? t('pullReloading') : pull >= PULL_THRESHOLD ? t('pullRelease') : t('pullHint')}
         </span>
       </div>
     {/if}
@@ -109,23 +113,23 @@
         <div class="banner" role="status">
           <span class="bad"><Icon name="nowifi" size={20} /></span>
           <div>
-            <strong>Server nicht erreichbar</strong><br />
-            <span class="muted">Netz oder VPN prüfen.{since ? ` Angezeigt wird der Stand von ${since}.` : ''}</span>
+            <strong>{t('serverUnreachable')}</strong><br />
+            <span class="muted">{t('offlineHint')}{since ? ` ${t('showingStateFrom', { time: since })}` : ''}</span>
           </div>
-          <button class="pill retry" onclick={refresh}>Erneut</button>
+          <button class="pill retry" onclick={refresh}>{t('retry')}</button>
         </div>
       {/if}
 
       {#if app.status === 'login'}
         <section class="center">
           <h1>Jo</h1>
-          <p class="muted">Posteingang für alles, was dein Server und deine Agenten melden oder fragen.</p>
-          <a class="pill primary" href="/auth/login">Anmelden</a>
+          <p class="muted">{t('tagline')}</p>
+          <a class="pill primary" href="/auth/login">{t('signIn')}</a>
         </section>
       {:else if app.status === 'loading'}
-        <p class="muted wait">Lädt …</p>
+        <p class="muted wait">{t('loading')}</p>
       {:else if !app.data}
-        <p class="muted wait">Noch kein gespeicherter Stand auf diesem Gerät.</p>
+        <p class="muted wait">{t('noSavedState')}</p>
       {:else if detail}
         <Detail id={detail} />
       {:else if tab === 'history'}
@@ -139,10 +143,10 @@
   </div>
 
   {#if app.data}
-    <nav aria-label="Hauptnavigation">
-      {#each tabs as t (t.id)}
-        <a class={{ on: tab === t.id }} href={t.path} aria-current={tab === t.id ? 'page' : undefined} onclick={(e) => (e.preventDefault(), go(t.path))}>
-          <Icon name={t.icon} size={22} width={1.9} />{t.label}
+    <nav aria-label={t('mainNav')}>
+      {#each tabs as item (item.id)}
+        <a class={{ on: tab === item.id }} href={item.path} aria-current={tab === item.id ? 'page' : undefined} onclick={(e) => (e.preventDefault(), go(item.path))}>
+          <Icon name={item.icon} size={22} width={1.9} />{t(item.id)}
         </a>
       {/each}
     </nav>

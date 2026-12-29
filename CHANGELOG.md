@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- The web app is English first with a German translation; it follows the browser language and can be switched in the settings
+- API error messages, CLI output and logs are in English
+- **Breaking:** a message without choices is answered with the action `read` instead of `Gelesen`
+- Push levels are stored as `loud`, `silent` and `off`; existing databases are migrated on start
+- The routes are `/history` and `/settings`; new installations start with a `cameras` stream instead of `kameras`
+
 ## 0.3.0
 
 - Incoming webhooks with a configurable mapping per sender, templates for Grafana and iosbackup

@@ -1,4 +1,4 @@
-# Ein Image, ein Prozess: die Oberfläche wird gebaut und in das Server-Binary eingebettet.
+# One image, one process: the web app is built and embedded into the server binary.
 FROM node:24-alpine AS web
 WORKDIR /web
 RUN npm install -g pnpm@12.9.1

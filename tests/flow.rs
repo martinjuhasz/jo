@@ -1,4 +1,4 @@
-//! Durchgehende Tests gegen einen echten Server auf einem freien Port.
+//! End-to-end tests against a real server on a free port.
 use jo::{AppState, Config, St, db};
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -62,24 +62,24 @@ async fn waiting_call_gets_the_answer() {
     let token = sender(&s, "agent", &["agents"]);
     let (base, t) = (s.base.clone(), token.clone());
     let waiting = tokio::spawn(async move {
-        let r = http().post(format!("{base}/api/v1/messages?wait=10")).bearer_auth(t).form(&[("stream", "agents"), ("title", "Neu starten?"), ("buttons", "Ja!,Nein")]).send().await.unwrap();
+        let r = http().post(format!("{base}/api/v1/messages?wait=10")).bearer_auth(t).form(&[("stream", "agents"), ("title", "Restart?"), ("buttons", "Yes!,No")]).send().await.unwrap();
         (r.status().as_u16(), r.json::<Value>().await.unwrap())
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     let inbox: Value = http().get(format!("{}/api/app/state", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
     let m = &inbox["messages"][0];
-    assert_eq!(m["title"], "Neu starten?");
-    assert_eq!(m["actions"]["buttons"], json!([{ "label": "Ja", "danger": true }, { "label": "Nein", "danger": false }]));
+    assert_eq!(m["title"], "Restart?");
+    assert_eq!(m["actions"]["buttons"], json!([{ "label": "Yes", "danger": true }, { "label": "No", "danger": false }]));
     let id = m["id"].as_str().unwrap();
 
     let started = std::time::Instant::now();
-    let (code, _) = answer(&s, id, json!({ "answer_id": "a1", "action": "Ja" })).await;
+    let (code, _) = answer(&s, id, json!({ "answer_id": "a1", "action": "Yes" })).await;
     assert_eq!(code, 200);
     let (code, body) = waiting.await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(2), "der wartende Aufruf soll sofort zurückkommen");
+    assert!(started.elapsed() < Duration::from_secs(2), "the waiting request should return immediately");
     assert_eq!(code, 201);
     assert_eq!(body["status"], "answered");
-    assert_eq!(body["answer"], json!({ "action": "Ja", "selected": [], "text": null }));
+    assert_eq!(body["answer"], json!({ "action": "Yes", "selected": [], "text": null }));
     assert_eq!(body["url"], format!("http://jo.test/m/{id}"));
 }
 
@@ -88,20 +88,20 @@ async fn exactly_one_answer_counts() {
     let s = start(&temp_dir("double")).await;
     let token = sender(&s, "agent", &["agents"]);
     for round in 0..20 {
-        let (_, m) = post(&s, &token, &[("stream", "agents"), ("title", "Frage"), ("buttons", "Ja,Nein")], "").await;
+        let (_, m) = post(&s, &token, &[("stream", "agents"), ("title", "Question"), ("buttons", "Yes,No")], "").await;
         let id = m["id"].as_str().unwrap();
-        // Zwei Geräte antworten gleichzeitig und verschieden.
-        let (a, b) = tokio::join!(answer(&s, id, json!({ "answer_id": "geraet-a", "action": "Ja" })), answer(&s, id, json!({ "answer_id": "geraet-b", "action": "Nein" })));
+        // Two devices answer at the same time, differently.
+        let (a, b) = tokio::join!(answer(&s, id, json!({ "answer_id": "device-a", "action": "Yes" })), answer(&s, id, json!({ "answer_id": "device-b", "action": "No" })));
         let mut codes = [a.0, b.0];
         codes.sort();
-        assert_eq!(codes, [200, 409], "Runde {round}");
-        let winner = if a.0 == 200 { "Ja" } else { "Nein" };
+        assert_eq!(codes, [200, 409], "round {round}");
+        let winner = if a.0 == 200 { "Yes" } else { "No" };
         let loser = if a.0 == 200 { &b.1 } else { &a.1 };
-        assert_eq!(loser["message"]["answer"]["action"], winner, "der Verlierer erfährt die gültige Antwort");
+        assert_eq!(loser["message"]["answer"]["action"], winner, "the loser learns the valid answer");
         let (_, state) = read(&s, &token, id, "").await;
         assert_eq!(state["answer"]["action"], winner);
-        // Doppeltipp: dieselbe answer_id noch einmal ist dieselbe Antwort, kein Fehler.
-        let winner_id = if a.0 == 200 { "geraet-a" } else { "geraet-b" };
+        // Double tap: the same answer_id again is the same answer, not an error.
+        let winner_id = if a.0 == 200 { "device-a" } else { "device-b" };
         let (code, again) = answer(&s, id, json!({ "answer_id": winner_id, "action": winner })).await;
         assert_eq!(code, 200);
         assert_eq!(again["answer"]["action"], winner);
@@ -112,14 +112,14 @@ async fn exactly_one_answer_counts() {
 async fn expired_is_never_consent() {
     let s = start(&temp_dir("expiry")).await;
     let token = sender(&s, "agent", &["agents"]);
-    let (_, m) = post(&s, &token, &[("stream", "agents"), ("title", "Löschen?"), ("buttons", "Ja!,Nein"), ("expires_in", "1s")], "").await;
+    let (_, m) = post(&s, &token, &[("stream", "agents"), ("title", "Delete?"), ("buttons", "Yes!,No"), ("expires_in", "1s")], "").await;
     let id = m["id"].as_str().unwrap();
     let started = std::time::Instant::now();
     let (_, state) = read(&s, &token, id, "?wait=20").await;
     assert_eq!(state["status"], "expired");
     assert!(state["answer"].is_null());
-    assert!(started.elapsed() < Duration::from_secs(5), "das Warten endet mit der Frist, nicht erst nach 20 s");
-    let (code, body) = answer(&s, id, json!({ "answer_id": "zu-spaet", "action": "Ja" })).await;
+    assert!(started.elapsed() < Duration::from_secs(5), "waiting ends at the deadline, not after 20 s");
+    let (code, body) = answer(&s, id, json!({ "answer_id": "too-late", "action": "Yes" })).await;
     assert_eq!(code, 410);
     assert_eq!(body["message"]["status"], "expired");
     let (_, state) = read(&s, &token, id, "").await;
@@ -134,23 +134,23 @@ async fn restart_while_waiting_loses_nothing() {
     let dir = temp_dir("restart");
     let a = start(&dir).await;
     let token = sender(&a, "agent", &["agents"]);
-    let (_, m) = post(&a, &token, &[("stream", "agents"), ("title", "Weiter?"), ("buttons", "Ja,Nein")], "").await;
+    let (_, m) = post(&a, &token, &[("stream", "agents"), ("title", "Continue?"), ("buttons", "Yes,No")], "").await;
     let id = m["id"].as_str().unwrap().to_string();
-    // Der Absender wartet, dann fällt der Server weg.
+    // The sender waits, then the server goes away.
     let waiting = http().get(format!("{}/api/v1/messages/{id}?wait=60", a.base)).bearer_auth(&token).timeout(Duration::from_millis(600)).send().await;
-    assert!(waiting.is_err(), "der Aufruf wartet noch, als der Server stoppt");
+    assert!(waiting.is_err(), "the request is still waiting when the server stops");
     a.task.abort();
     drop(a);
 
     let b = start(&dir).await;
     let (code, state) = read(&b, &token, &id, "").await;
-    assert_eq!((code, state["status"].as_str()), (200, Some("open")), "Meldung und Token überleben den Neustart");
+    assert_eq!((code, state["status"].as_str()), (200, Some("open")), "message and token survive the restart");
     let (base, t, i) = (b.base.clone(), token.clone(), id.clone());
     let again = tokio::spawn(async move { http().get(format!("{base}/api/v1/messages/{i}?wait=20")).bearer_auth(t).send().await.unwrap().json::<Value>().await.unwrap() });
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(answer(&b, &id, json!({ "answer_id": "x", "action": "Nein" })).await.0, 200);
+    assert_eq!(answer(&b, &id, json!({ "answer_id": "x", "action": "No" })).await.0, 200);
     let state = tokio::time::timeout(Duration::from_secs(3), again).await.unwrap().unwrap();
-    assert_eq!(state["answer"]["action"], "Nein");
+    assert_eq!(state["answer"]["action"], "No");
 }
 
 #[tokio::test]
@@ -159,71 +159,71 @@ async fn tokens_are_limited() {
     let agent = sender(&s, "agent", &["agents"]);
     let grafana = sender(&s, "grafana", &["server"]);
 
-    assert_eq!(post(&s, "jo_gibtsnicht", &[("stream", "agents"), ("title", "x")], "").await.0, 401);
-    assert_eq!(post(&s, &agent, &[("stream", "server"), ("title", "x")], "").await.0, 403, "nur in erlaubte Streams schreiben");
-    let (code, mine) = post(&s, &agent, &[("stream", "agents"), ("title", "meins")], "").await;
+    assert_eq!(post(&s, "jo_doesnotexist", &[("stream", "agents"), ("title", "x")], "").await.0, 401);
+    assert_eq!(post(&s, &agent, &[("stream", "server"), ("title", "x")], "").await.0, 403, "write only to allowed streams");
+    let (code, mine) = post(&s, &agent, &[("stream", "agents"), ("title", "mine")], "").await;
     assert_eq!(code, 201);
     let id = mine["id"].as_str().unwrap();
 
-    assert_eq!(read(&s, &grafana, id, "").await.0, 404, "fremde Meldungen sind unsichtbar");
+    assert_eq!(read(&s, &grafana, id, "").await.0, 404, "other senders' messages are invisible");
     let del = http().delete(format!("{}/api/v1/messages/{id}", s.base)).bearer_auth(&grafana).send().await.unwrap();
     assert_eq!(del.status().as_u16(), 404);
     let res = http().post(format!("{}/api/v1/messages/{id}/resolve", s.base)).bearer_auth(&grafana).send().await.unwrap();
     assert_eq!(res.status().as_u16(), 404);
-    assert_eq!(read(&s, &agent, id, "").await.1["status"], "open", "fremde Token ändern nichts");
+    assert_eq!(read(&s, &agent, id, "").await.1["status"], "open", "other tokens change nothing");
 
-    // Ein Absender-Token öffnet die Oberfläche nicht, und ohne Sitzung geht dort nichts.
+    // A sender token does not open the web app, and nothing works there without a session.
     let app = http().get(format!("{}/api/app/state", s.base)).bearer_auth(&agent).send().await.unwrap();
     assert_eq!(app.status().as_u16(), 401);
     let no_header = http().post(format!("{}/api/app/messages/{id}/answer", s.base)).header("cookie", &s.cookie).json(&json!({ "answer_id": "a" })).send().await.unwrap();
     assert_eq!(no_header.status().as_u16(), 403);
 
     db::revoke_sender(&s.st.db.lock().unwrap(), "agent").unwrap();
-    assert_eq!(read(&s, &agent, id, "").await.0, 401, "widerrufen gilt sofort");
+    assert_eq!(read(&s, &agent, id, "").await.0, 401, "revocation takes effect immediately");
     assert_eq!(post(&s, &agent, &[("stream", "agents"), ("title", "x")], "").await.0, 401);
 }
 
 #[tokio::test]
 async fn answers_must_match_the_offer() {
     let s = start(&temp_dir("offer")).await;
-    let token = sender(&s, "node-red", &["kameras"]);
-    let (_, m) = post(&s, &token, &[("stream", "kameras"), ("title", "Wer war am Futter?"), ("select", "Mia,Ole,Fremde Katze"), ("multiple", "1"), ("input", "1")], "").await;
+    let token = sender(&s, "node-red", &["cameras"]);
+    let (_, m) = post(&s, &token, &[("stream", "cameras"), ("title", "Who was at the door?"), ("select", "Mia,Ole,A stranger"), ("multiple", "1"), ("input", "1")], "").await;
     let id = m["id"].as_str().unwrap();
-    assert_eq!(answer(&s, id, json!({ "answer_id": "1", "selected": ["Hund"] })).await.0, 400);
-    assert_eq!(answer(&s, id, json!({ "answer_id": "2" })).await.0, 400, "leere Antwort");
-    let (code, _) = answer(&s, id, json!({ "answer_id": "3", "selected": ["Mia", "Ole"], "text": " Napf war leer " })).await;
+    assert_eq!(answer(&s, id, json!({ "answer_id": "1", "selected": ["Nobody"] })).await.0, 400);
+    assert_eq!(answer(&s, id, json!({ "answer_id": "2" })).await.0, 400, "empty answer");
+    let (code, _) = answer(&s, id, json!({ "answer_id": "3", "selected": ["Mia", "Ole"], "text": " Left a parcel " })).await;
     assert_eq!(code, 200);
-    assert_eq!(read(&s, &token, id, "").await.1["answer"], json!({ "action": null, "selected": ["Mia", "Ole"], "text": "Napf war leer" }));
+    assert_eq!(read(&s, &token, id, "").await.1["answer"], json!({ "action": null, "selected": ["Mia", "Ole"], "text": "Left a parcel" }));
 
-    let (_, single) = post(&s, &token, &[("stream", "kameras"), ("title", "Wann?"), ("select", "Heute,Morgen")], "").await;
+    let (_, single) = post(&s, &token, &[("stream", "cameras"), ("title", "When?"), ("select", "Today,Tomorrow")], "").await;
     let sid = single["id"].as_str().unwrap();
-    assert_eq!(answer(&s, sid, json!({ "answer_id": "4", "selected": ["Heute", "Morgen"] })).await.0, 400);
-    assert_eq!(answer(&s, sid, json!({ "answer_id": "5", "selected": ["Heute"], "text": "x" })).await.0, 400);
+    assert_eq!(answer(&s, sid, json!({ "answer_id": "4", "selected": ["Today", "Tomorrow"] })).await.0, 400);
+    assert_eq!(answer(&s, sid, json!({ "answer_id": "5", "selected": ["Today"], "text": "x" })).await.0, 400);
 
-    let (_, b) = post(&s, &token, &[("stream", "kameras"), ("title", "Ok?"), ("buttons", "Ja,Nein")], "").await;
-    assert_eq!(answer(&s, b["id"].as_str().unwrap(), json!({ "answer_id": "6", "action": "Vielleicht" })).await.0, 400);
+    let (_, b) = post(&s, &token, &[("stream", "cameras"), ("title", "Ok?"), ("buttons", "Yes,No")], "").await;
+    assert_eq!(answer(&s, b["id"].as_str().unwrap(), json!({ "answer_id": "6", "action": "Maybe" })).await.0, 400);
 
-    let (_, info) = post(&s, &token, &[("stream", "kameras"), ("title", "Nur zur Kenntnis")], "").await;
+    let (_, info) = post(&s, &token, &[("stream", "cameras"), ("title", "Just FYI")], "").await;
     let (code, read_it) = answer(&s, info["id"].as_str().unwrap(), json!({ "answer_id": "7" })).await;
-    assert_eq!((code, read_it["answer"]["action"].as_str()), (200, Some("Gelesen")));
+    assert_eq!((code, read_it["answer"]["action"].as_str()), (200, Some("read")));
 }
 
 #[tokio::test]
 async fn same_key_updates_instead_of_duplicating() {
     let s = start(&temp_dir("key")).await;
     let token = sender(&s, "grafana", &["server"]);
-    let (c1, first) = post(&s, &token, &[("stream", "server"), ("title", "Plex antwortet nicht"), ("key", "plex-down")], "").await;
-    let (c2, second) = post(&s, &token, &[("stream", "server"), ("title", "Plex antwortet nicht (seit 5 min)"), ("key", "plex-down")], "").await;
+    let (c1, first) = post(&s, &token, &[("stream", "server"), ("title", "Plex is not responding"), ("key", "plex-down")], "").await;
+    let (c2, second) = post(&s, &token, &[("stream", "server"), ("title", "Plex is not responding (for 5 min)"), ("key", "plex-down")], "").await;
     assert_eq!((c1, c2), (201, 200));
     assert_eq!(first["id"], second["id"]);
     let id = first["id"].as_str().unwrap();
     let res: Value = http().post(format!("{}/api/v1/messages/{id}/resolve", s.base)).bearer_auth(&token).send().await.unwrap().json().await.unwrap();
     assert_eq!(res["status"], "resolved");
-    let (c3, third) = post(&s, &token, &[("stream", "server"), ("title", "Plex antwortet nicht"), ("key", "plex-down")], "").await;
+    let (c3, third) = post(&s, &token, &[("stream", "server"), ("title", "Plex is not responding"), ("key", "plex-down")], "").await;
     assert_eq!(c3, 201);
     assert_ne!(third["id"], first["id"]);
-    let (code, _) = answer(&s, id, json!({ "answer_id": "spaet" })).await;
-    assert_eq!(code, 409, "eine erledigte Meldung lässt sich nicht mehr beantworten");
+    let (code, _) = answer(&s, id, json!({ "answer_id": "late" })).await;
+    assert_eq!(code, 409, "a resolved message can no longer be answered");
 }
 
 #[tokio::test]
@@ -232,32 +232,32 @@ async fn patch_updates_open_message_only() {
     let agent = sender(&s, "agent", &["agents"]);
     let other = sender(&s, "grafana", &["server"]);
 
-    let (c, m) = post(&s, &agent, &[("stream", "agents"), ("title", "Build läuft"), ("value", "10 %")], "").await;
+    let (c, m) = post(&s, &agent, &[("stream", "agents"), ("title", "Build running"), ("value", "10 %")], "").await;
     assert_eq!(c, 201);
     let id = m["id"].as_str().unwrap();
 
-    // Fremder Absender bekommt 404.
+    // Another sender gets 404.
     let foreign = http().patch(format!("{}/api/v1/messages/{id}", s.base)).bearer_auth(&other).json(&json!({ "title": "Hack" })).send().await.unwrap();
     assert_eq!(foreign.status().as_u16(), 404);
 
-    // Eigener Absender ändert Titel und Kennwert.
+    // The owning sender changes title and value.
     let patched = http()
         .patch(format!("{}/api/v1/messages/{id}", s.base))
         .bearer_auth(&agent)
-        .json(&json!({ "title": "Build läuft (Schritt 2)", "value": "60 %", "text": "**Fast fertig**" }))
+        .json(&json!({ "title": "Build running (step 2)", "value": "60 %", "text": "**Almost done**" }))
         .send()
         .await
         .unwrap();
     assert_eq!(patched.status().as_u16(), 200);
 
     let msg: Value = http().get(format!("{}/api/app/messages/{id}", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
-    assert_eq!(msg["title"], "Build läuft (Schritt 2)");
+    assert_eq!(msg["title"], "Build running (step 2)");
     assert_eq!(msg["value"], "60 %");
-    assert!(msg["body_html"].as_str().unwrap().contains("<strong>Fast fertig</strong>"));
+    assert!(msg["body_html"].as_str().unwrap().contains("<strong>Almost done</strong>"));
 
-    // Nach dem Beantworten liefert PATCH 409.
+    // After the answer, PATCH returns 409.
     assert_eq!(answer(&s, id, json!({ "answer_id": "done1" })).await.0, 200);
-    let closed = http().patch(format!("{}/api/v1/messages/{id}", s.base)).bearer_auth(&agent).json(&json!({ "title": "Zu spät" })).send().await.unwrap();
+    let closed = http().patch(format!("{}/api/v1/messages/{id}", s.base)).bearer_auth(&agent).json(&json!({ "title": "Too late" })).send().await.unwrap();
     assert_eq!(closed.status().as_u16(), 409);
 }
 
@@ -266,16 +266,16 @@ async fn history_lists_closed_messages_with_filters() {
     let s = start(&temp_dir("history")).await;
     let agent = sender(&s, "agent", &["agents", "server"]);
 
-    let (_, m1) = post(&s, &agent, &[("stream", "agents"), ("title", "Offen")], "").await;
-    let (_, m2) = post(&s, &agent, &[("stream", "agents"), ("title", "Beantwortet"), ("buttons", "Ja,Nein")], "").await;
-    let (_, m3) = post(&s, &agent, &[("stream", "server"), ("title", "Erledigt")], "").await;
+    let (_, m1) = post(&s, &agent, &[("stream", "agents"), ("title", "Open")], "").await;
+    let (_, m2) = post(&s, &agent, &[("stream", "agents"), ("title", "Answered"), ("buttons", "Yes,No")], "").await;
+    let (_, m3) = post(&s, &agent, &[("stream", "server"), ("title", "Resolved")], "").await;
 
-    assert_eq!(answer(&s, m2["id"].as_str().unwrap(), json!({ "answer_id": "h1", "action": "Ja" })).await.0, 200);
+    assert_eq!(answer(&s, m2["id"].as_str().unwrap(), json!({ "answer_id": "h1", "action": "Yes" })).await.0, 200);
     http().post(format!("{}/api/v1/messages/{}/resolve", s.base, m3["id"].as_str().unwrap())).bearer_auth(&agent).send().await.unwrap();
 
     let all: Value = http().get(format!("{}/api/app/history", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
     let ids: Vec<&str> = all["messages"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
-    assert!(!ids.contains(&m1["id"].as_str().unwrap()), "offene Meldungen gehören nicht in den Verlauf");
+    assert!(!ids.contains(&m1["id"].as_str().unwrap()), "open messages do not belong in the history");
     assert!(ids.contains(&m2["id"].as_str().unwrap()));
     assert!(ids.contains(&m3["id"].as_str().unwrap()));
 
@@ -288,7 +288,7 @@ async fn history_lists_closed_messages_with_filters() {
 async fn webhook_delivers_signed_answer_and_rejects_unapproved_url() {
     let s = start(&temp_dir("webhook")).await;
 
-    // Lokaler Empfänger für den Webhook-Rückkanal.
+    // Local receiver for the webhook callback.
     let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, String, Vec<u8>)>(4);
     let hook_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let hook_base = format!("http://{}", hook_listener.local_addr().unwrap());
@@ -309,58 +309,58 @@ async fn webhook_delivers_signed_answer_and_rejects_unapproved_url() {
     let prefix = format!("{hook_base}/");
     let token = sender_with_hooks(&s, "nodered", &["agents"], &[&prefix]);
 
-    // Nicht freigegebene URL wird abgelehnt.
-    let (bad, _) = post(&s, &token, &[("stream", "agents"), ("title", "Nein"), ("webhook", "https://evil.example/cb")], "").await;
+    // A URL that is not allowed is rejected.
+    let (bad, _) = post(&s, &token, &[("stream", "agents"), ("title", "No"), ("webhook", "https://evil.example/cb")], "").await;
     assert_eq!(bad, 403);
 
-    // Freigegebene URL + Secret.
+    // Allowed URL + secret.
     let cb_url = format!("{hook_base}/cb");
     let (code, m) = post(
         &s,
         &token,
-        &[("stream", "agents"), ("title", "Starten?"), ("buttons", "Ja,Nein"), ("webhook", &cb_url), ("webhook_secret", "geheim")],
+        &[("stream", "agents"), ("title", "Start?"), ("buttons", "Yes,No"), ("webhook", &cb_url), ("webhook_secret", "secret")],
         "",
     )
     .await;
     assert_eq!(code, 201);
     let id = m["id"].as_str().unwrap();
 
-    assert_eq!(answer(&s, id, json!({ "answer_id": "wh1", "action": "Ja" })).await.0, 200);
+    assert_eq!(answer(&s, id, json!({ "answer_id": "wh1", "action": "Yes" })).await.0, 200);
     let (ev, sig, body) = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
     assert_eq!(ev, "answered");
-    let expected_sig = format!("sha256={}", hex::encode(jo::webhook::hmac_sha256(b"geheim", &body)));
+    let expected_sig = format!("sha256={}", hex::encode(jo::webhook::hmac_sha256(b"secret", &body)));
     assert_eq!(sig, expected_sig);
     let parsed: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(parsed["id"], id);
-    assert_eq!(parsed["answer"]["action"], "Ja");
+    assert_eq!(parsed["answer"]["action"], "Yes");
 
-    // Wiederholter Klick mit gleicher answer_id feuert keinen zweiten Webhook.
-    assert_eq!(answer(&s, id, json!({ "answer_id": "wh1", "action": "Ja" })).await.0, 200);
+    // A repeated tap with the same answer_id fires no second webhook.
+    assert_eq!(answer(&s, id, json!({ "answer_id": "wh1", "action": "Yes" })).await.0, 200);
     assert!(tokio::time::timeout(Duration::from_millis(300), rx.recv()).await.is_err());
 }
 
 #[tokio::test]
 async fn image_upload_and_authenticated_serving() {
     let s = start(&temp_dir("image")).await;
-    let token = sender(&s, "cam", &["kameras"]);
-    let (_, m) = post(&s, &token, &[("stream", "kameras"), ("title", "Am Napf")], "").await;
+    let token = sender(&s, "cam", &["cameras"]);
+    let (_, m) = post(&s, &token, &[("stream", "cameras"), ("title", "At the door")], "").await;
     let id = m["id"].as_str().unwrap();
     assert_eq!(m["has_image"], false);
 
-    // Ungültige Bytes werden abgewiesen.
-    let bad = http().put(format!("{}/api/v1/messages/{id}/image", s.base)).bearer_auth(&token).body(b"kein bild".to_vec()).send().await.unwrap();
+    // Invalid bytes are rejected.
+    let bad = http().put(format!("{}/api/v1/messages/{id}/image", s.base)).bearer_auth(&token).body(b"not an image".to_vec()).send().await.unwrap();
     assert_eq!(bad.status().as_u16(), 400);
 
-    // Minimale PNG-Magic-Bytes.
+    // Minimal PNG magic bytes.
     let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
     let ok = http().put(format!("{}/api/v1/messages/{id}/image", s.base)).bearer_auth(&token).body(png.clone()).send().await.unwrap();
     assert_eq!(ok.status().as_u16(), 204);
 
-    // Ohne Sitzung kein Zugriff auf das Bild.
+    // No access to the image without a session.
     let unauth = http().get(format!("{}/api/app/messages/{id}/image", s.base)).send().await.unwrap();
     assert_eq!(unauth.status().as_u16(), 401);
 
-    // Mit Sitzung wird das Bild mit passendem Content-Type geliefert.
+    // With a session the image is served with the matching Content-Type.
     let img = http().get(format!("{}/api/app/messages/{id}/image", s.base)).header("cookie", &s.cookie).send().await.unwrap();
     assert_eq!(img.status().as_u16(), 200);
     assert_eq!(img.headers().get("content-type").unwrap(), "image/png");
@@ -377,7 +377,7 @@ async fn grafana_adapter_creates_updates_and_resolves() {
             "status": "firing",
             "fingerprint": "abc123",
             "labels": { "alertname": "DiskFull", "severity": "critical", "instance": "winston" },
-            "annotations": { "summary": "Cache fast voll", "description": "Nur noch 5 % frei." },
+            "annotations": { "summary": "Cache almost full", "description": "Only 5 % left." },
             "generatorURL": "https://grafana.example.com/alerting/list",
             "values": { "A": 95.2 }
         }]
@@ -385,17 +385,17 @@ async fn grafana_adapter_creates_updates_and_resolves() {
     let r1: Value = http().post(format!("{}/api/v1/grafana?stream=server", s.base)).bearer_auth(&token).json(&firing).send().await.unwrap().json().await.unwrap();
     assert_eq!(r1, json!({ "created": 1, "updated": 0, "resolved": 0 }));
 
-    // Gleicher Fingerprint aktualisiert statt zu verdoppeln.
+    // The same fingerprint updates instead of duplicating.
     let r2: Value = http().post(format!("{}/api/v1/grafana?stream=server", s.base)).bearer_auth(&token).json(&firing).send().await.unwrap().json().await.unwrap();
     assert_eq!(r2, json!({ "created": 0, "updated": 1, "resolved": 0 }));
 
     let inbox: Value = http().get(format!("{}/api/app/state", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
     assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
-    assert_eq!(inbox["messages"][0]["title"], "Cache fast voll");
+    assert_eq!(inbox["messages"][0]["title"], "Cache almost full");
     assert_eq!(inbox["messages"][0]["priority"], "high");
     assert_eq!(inbox["messages"][0]["value"], "95.2");
 
-    // Resolved schließt die offene Meldung automatisch.
+    // Resolved closes the open message automatically.
     let resolved = json!({
         "alerts": [{ "status": "resolved", "fingerprint": "abc123", "labels": { "alertname": "DiskFull" } }]
     });
@@ -410,12 +410,12 @@ async fn grafana_adapter_creates_updates_and_resolves() {
 async fn manage_streams_and_senders_via_app_api() {
     let s = start(&temp_dir("manage")).await;
 
-    // Stream anlegen und ändern.
+    // Create and change a stream.
     let st_res = http()
         .post(format!("{}/api/app/streams", s.base))
         .header("cookie", &s.cookie)
         .header("x-jo", "1")
-        .json(&json!({ "id": "smarthome", "name": "Smart Home", "push": "leise", "color": "#a3e635" }))
+        .json(&json!({ "id": "smarthome", "name": "Smart Home", "push": "silent", "color": "#a3e635" }))
         .send()
         .await
         .unwrap();
@@ -425,14 +425,14 @@ async fn manage_streams_and_senders_via_app_api() {
         .patch(format!("{}/api/app/streams/smarthome", s.base))
         .header("cookie", &s.cookie)
         .header("x-jo", "1")
-        .json(&json!({ "push": "laut" }))
+        .json(&json!({ "push": "loud" }))
         .send()
         .await
         .unwrap();
     assert_eq!(upd.status().as_u16(), 200);
-    assert_eq!(upd.json::<Value>().await.unwrap()["push"], "laut");
+    assert_eq!(upd.json::<Value>().await.unwrap()["push"], "loud");
 
-    // Absender über App-API anlegen und mit seinem Token senden.
+    // Create a sender through the app API and send with its token.
     let snd = http()
         .post(format!("{}/api/app/senders", s.base))
         .header("cookie", &s.cookie)
@@ -446,17 +446,17 @@ async fn manage_streams_and_senders_via_app_api() {
     let tok = snd_body["token"].as_str().unwrap().to_string();
     let sid = snd_body["sender"]["id"].as_i64().unwrap();
 
-    let (code, _) = post(&s, &tok, &[("stream", "smarthome"), ("title", "Fenster offen")], "").await;
+    let (code, _) = post(&s, &tok, &[("stream", "smarthome"), ("title", "Window open")], "").await;
     assert_eq!(code, 201);
 
-    // Stream mit vorhandenen Meldungen darf nicht gelöscht werden.
+    // A stream that still has messages must not be deleted.
     let del_busy = http().delete(format!("{}/api/app/streams/smarthome", s.base)).header("cookie", &s.cookie).header("x-jo", "1").send().await.unwrap();
     assert_eq!(del_busy.status().as_u16(), 409);
 
-    // Absender widerrufen -> Token gilt sofort nicht mehr.
+    // Revoke the sender -> the token stops working immediately.
     let rev = http().post(format!("{}/api/app/senders/{sid}/revoke", s.base)).header("cookie", &s.cookie).header("x-jo", "1").send().await.unwrap();
     assert_eq!(rev.status().as_u16(), 204);
-    assert_eq!(post(&s, &tok, &[("stream", "smarthome"), ("title", "Noch eins")], "").await.0, 401);
+    assert_eq!(post(&s, &tok, &[("stream", "smarthome"), ("title", "One more")], "").await.0, 401);
 }
 
 #[tokio::test]
@@ -464,7 +464,7 @@ async fn manage_push_devices_rename_and_delete() {
     let s = start(&temp_dir("devices")).await;
     let ep = "https://web.push.apple.com/test-endpoint-1";
 
-    // Anmelden mit Standard-Label.
+    // Subscribe with the default label.
     let sub = http()
         .post(format!("{}/api/app/push/subscribe", s.base))
         .header("cookie", &s.cookie)
@@ -475,20 +475,20 @@ async fn manage_push_devices_rename_and_delete() {
         .unwrap();
     assert_eq!(sub.status().as_u16(), 204);
 
-    // Umbenennen.
+    // Rename.
     let ren = http()
         .patch(format!("{}/api/app/push/devices", s.base))
         .header("cookie", &s.cookie)
         .header("x-jo", "1")
-        .json(&json!({ "endpoint": ep, "label": "Mein iPhone" }))
+        .json(&json!({ "endpoint": ep, "label": "My iPhone" }))
         .send()
         .await
         .unwrap();
     assert_eq!(ren.status().as_u16(), 200);
     let body: Value = ren.json().await.unwrap();
-    assert_eq!(body["devices"][0]["label"], "Mein iPhone");
+    assert_eq!(body["devices"][0]["label"], "My iPhone");
 
-    // Erneutes syncPush darf den eigenen Namen nicht überschreiben.
+    // Another syncPush must not overwrite the user's own name.
     let resub = http()
         .post(format!("{}/api/app/push/subscribe", s.base))
         .header("cookie", &s.cookie)
@@ -499,9 +499,9 @@ async fn manage_push_devices_rename_and_delete() {
         .unwrap();
     assert_eq!(resub.status().as_u16(), 204);
     let state: Value = http().get(format!("{}/api/app/state", s.base)).header("cookie", &s.cookie).send().await.unwrap().json().await.unwrap();
-    assert_eq!(state["devices"][0]["label"], "Mein iPhone");
+    assert_eq!(state["devices"][0]["label"], "My iPhone");
 
-    // Löschen entfernt das Gerät.
+    // Deleting removes the device.
     let del = http()
         .delete(format!("{}/api/app/push/devices", s.base))
         .header("cookie", &s.cookie)
@@ -513,7 +513,7 @@ async fn manage_push_devices_rename_and_delete() {
     assert_eq!(del.status().as_u16(), 200);
     assert_eq!(del.json::<Value>().await.unwrap()["devices"], json!([]));
 
-    // Unbekanntes Gerät -> 404.
+    // Unknown device -> 404.
     let miss = http()
         .delete(format!("{}/api/app/push/devices", s.base))
         .header("cookie", &s.cookie)
@@ -560,13 +560,13 @@ async fn inbound_iosbackup_reports_failure_and_resolves_on_success() {
     assert_eq!(hook(&s, token, &event("backup_failed", "B")).await.1["created"], 1);
     assert_eq!(hook(&s, token, &event("backup_success", "A")).await.1["resolved"], 1);
     let open = inbox(&s).await;
-    assert_eq!(open.len(), 1, "nur Gerät B ist noch offen");
+    assert_eq!(open.len(), 1, "only device B is still open");
     assert_eq!((&open[0]["title"], &open[0]["body"], &open[0]["priority"], &open[0]["stream"]), (&json!("Event backup_failed"), &json!("no space"), &json!("high"), &json!("backups")));
 
-    // Token im Kopf geht auch, falsche oder widerrufene Token nicht.
+    // A token in the header works too; wrong or revoked tokens do not.
     let r = http().post(format!("{}/api/v1/hooks", s.base)).bearer_auth(token).json(&event("backup_success", "B")).send().await.unwrap();
     assert_eq!(r.json::<Value>().await.unwrap()["resolved"], 1);
-    assert_eq!(hook(&s, "jo_gibtsnicht", &event("backup_failed", "A")).await.0, 401);
+    assert_eq!(hook(&s, "jo_doesnotexist", &event("backup_failed", "A")).await.0, 401);
     db::revoke_sender(&s.st.db.lock().unwrap(), "iosbackup").unwrap();
     assert_eq!(hook(&s, token, &event("backup_failed", "A")).await.0, 401);
 }
@@ -578,19 +578,19 @@ async fn inbound_grafana_mapping_handles_several_alerts() {
     let mapping = preset(&s, "grafana").await;
     let (_, made) = app(&s, Method::POST, "senders", json!({ "name": "grafana", "streams": ["server"], "inbound": mapping })).await;
     let token = made["token"].as_str().unwrap();
-    let alert = |fp: &str, status: &str, severity: &str| json!({ "status": status, "fingerprint": fp, "labels": { "alertname": "DiskFull", "severity": severity }, "annotations": { "description": "Fast voll" }, "generatorURL": "javascript:alert(1)", "values": null });
+    let alert = |fp: &str, status: &str, severity: &str| json!({ "status": status, "fingerprint": fp, "labels": { "alertname": "DiskFull", "severity": severity }, "annotations": { "description": "Almost full" }, "generatorURL": "javascript:alert(1)", "values": null });
 
     let (_, r) = hook(&s, token, &json!({ "alerts": [alert("a", "firing", "warning"), alert("b", "firing", "CRITICAL")] })).await;
     assert_eq!(r["created"], 2);
     let open = inbox(&s).await;
     let a = open.iter().find(|m| m["key"] == "grafana:a").unwrap();
     assert_eq!((&a["title"], &a["priority"], &a["value"], &a["link"]), (&json!("DiskFull"), &json!("normal"), &json!("warning"), &Value::Null));
-    assert_eq!(a["body"], "Fast voll\n\n**alertname:** `DiskFull` · **severity:** `warning`");
+    assert_eq!(a["body"], "Almost full\n\n**alertname:** `DiskFull` · **severity:** `warning`");
     assert_eq!(open.iter().find(|m| m["key"] == "grafana:b").unwrap()["priority"], "high");
 
     let (_, r) = hook(&s, token, &json!({ "alerts": [alert("a", "resolved", "warning"), alert("b", "firing", "critical")] })).await;
     assert_eq!((&r["resolved"], &r["updated"]), (&json!(1), &json!(1)));
-    assert_eq!(hook(&s, token, &json!({ "falsch": 1 })).await.0, 400, "Liste fehlt");
+    assert_eq!(hook(&s, token, &json!({ "wrong": 1 })).await.0, 400, "list is missing");
 }
 
 #[tokio::test]
@@ -600,21 +600,21 @@ async fn inbound_mapping_is_managed_per_sender() {
     assert_eq!(http().get(format!("{}/api/app/presets", s.base)).send().await.unwrap().status().as_u16(), 401);
     let bad = json!({ "name": "x", "streams": ["server"], "inbound": "{\"title\":\"{t\"}" });
     assert_eq!(app(&s, Method::POST, "senders", bad).await.0, 400);
-    assert!(db::list_senders(&s.st.db.lock().unwrap()).unwrap().is_empty(), "ungültige Zuordnung legt keinen Absender an");
+    assert!(db::list_senders(&s.st.db.lock().unwrap()).unwrap().is_empty(), "an invalid mapping creates no sender");
 
     let (_, made) = app(&s, Method::POST, "senders", json!({ "name": "x", "streams": ["server"] })).await;
     let (token, path) = (made["token"].as_str().unwrap(), format!("senders/{}", made["sender"]["id"]));
-    assert_eq!(hook(&s, token, &json!({ "t": "Hallo" })).await.0, 409, "kein Eingang eingerichtet");
+    assert_eq!(hook(&s, token, &json!({ "t": "Hello" })).await.0, 409, "no incoming webhook set up");
 
     let mapping = r#"{ "title": "{t}", "stream": "server" }"#;
     assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["server"], "inbound": mapping })).await.1["inbound"], mapping);
-    assert_eq!(hook(&s, token, &json!({ "t": "Hallo" })).await.1["created"], 1);
+    assert_eq!(hook(&s, token, &json!({ "t": "Hello" })).await.1["created"], 1);
     assert_eq!(hook(&s, token, &json!({})).await.1["created"], 1);
-    assert_eq!(inbox(&s).await[0]["title"], "x", "ohne Titel steht der Absender da");
+    assert_eq!(inbox(&s).await[0]["title"], "x", "without a title the sender's name is shown");
 
-    // Ohne Angabe bleibt die Zuordnung, sie muss aber zu den Streams passen; leer schaltet ab.
+    // Left out, the mapping stays, but it must fit the streams; empty switches it off.
     assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["server", "agents"] })).await.1["inbound"], mapping);
     assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["agents"] })).await.0, 400);
     assert_eq!(app(&s, Method::PATCH, &path, json!({ "streams": ["server"], "inbound": "" })).await.1["inbound"], Value::Null);
-    assert_eq!(hook(&s, token, &json!({ "t": "Hallo" })).await.0, 409);
+    assert_eq!(hook(&s, token, &json!({ "t": "Hello" })).await.0, 409);
 }

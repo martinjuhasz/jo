@@ -1,6 +1,7 @@
 <script>
   import Card from './lib/Card.svelte';
   import { api } from './lib/api.js';
+  import { formatLocale, t } from './lib/i18n.svelte.js';
   import { app, hasActions, refresh, removeMessage } from './lib/store.svelte.js';
 
   const messages = $derived(app.data ? app.data.messages : []);
@@ -27,28 +28,28 @@
     refresh();
   }
 
-  const today = new Date().toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
+  const today = $derived(new Date().toLocaleDateString(formatLocale(), { weekday: 'short', day: 'numeric', month: 'short' }));
 </script>
 
 <header class="top">
-  <h1>Posteingang</h1>
+  <h1>{t('inbox')}</h1>
   {#if confirmable.length}
     <button class="all-read" onclick={markAllRead} disabled={markingAll}>
-      {markingAll ? 'Lädt …' : 'Alle gelesen'}
+      {markingAll ? t('loading') : t('markAllRead')}
     </button>
   {/if}
 </header>
 
 {#if !messages.length}
-  <article class="empty" aria-label="Leer">
+  <article class="empty" aria-label={t('emptyLabel')}>
     <header>
-      <span class="who">Ruhe</span>
+      <span class="who">{t('allQuiet')}</span>
       <span class="when">{today}</span>
     </header>
-    <p class="done-title">Alles erledigt.</p>
+    <p class="done-title">{t('allDone')}</p>
   </article>
 {:else}
-  <section class="feed" aria-label="Meldungen">
+  <section class="feed" aria-label={t('messages')}>
     {#each messages as m (m.id)}
       <Card msg={m} limit={4} onDone={() => done(m.id)} />
     {/each}

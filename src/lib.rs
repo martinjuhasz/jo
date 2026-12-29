@@ -1,4 +1,4 @@
-//! Jo: Posteingang für Meldungen und Rückfragen von Server und Agenten.
+//! Jo: an inbox for messages and questions from servers and agents.
 pub mod app_api;
 pub mod assets;
 pub mod auth;
@@ -23,18 +23,18 @@ use std::{
 
 pub struct Config {
     pub data_dir: PathBuf,
-    /// Öffentliche Adresse ohne Schrägstrich am Ende, z. B. https://jo.example.com
+    /// Public URL without a trailing slash, e.g. https://jo.example.com
     pub base_url: String,
     pub oidc_issuer: Option<String>,
     pub oidc_client_id: Option<String>,
-    /// Nur für die lokale Entwicklung: /auth/login meldet ohne OIDC an.
+    /// Local development only: /auth/login signs in without OIDC.
     pub dev_login: bool,
 }
 
 pub struct AppState {
     pub db: Mutex<rusqlite::Connection>,
     pub cfg: Config,
-    /// Weckt alle wartenden Aufrufe, sobald sich eine Meldung ändert.
+    /// Wakes every waiting request as soon as a message changes.
     pub changed: tokio::sync::Notify,
     pub http: reqwest::Client,
     pub vapid: push::Vapid,
@@ -79,8 +79,8 @@ impl IntoResponse for ApiError {
 }
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
-        eprintln!("Datenbankfehler: {e}");
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Datenbankfehler".into())
+        eprintln!("database error: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database error".into())
     }
 }
 
@@ -116,7 +116,7 @@ pub fn router(st: St) -> Router {
         .with_state(st)
 }
 
-/// Setzt abgelaufene Meldungen regelmäßig auf "expired", weckt Wartende und feuert Webhooks.
+/// Periodically marks overdue messages as "expired", wakes waiting requests and fires webhooks.
 pub fn spawn_expiry(st: St) {
     tokio::spawn(async move {
         loop {

@@ -1,15 +1,15 @@
-//! Asynchroner Webhook-Rückkanal für beantwortete oder abgelaufene Meldungen.
+//! Asynchronous webhook callback for answered or expired messages.
 use crate::{St, db};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-/// Prüft, ob die Ziel-URL für diesen Absender freigegeben ist.
+/// Checks whether the target URL is allowed for this sender.
 pub fn allowed(url: &str, hooks: &[String]) -> bool {
     (url.starts_with("https://") || url.starts_with("http://")) && hooks.iter().any(|p| url.starts_with(p.as_str()))
 }
 
-/// Standard-HMAC-SHA256 (RFC 2104) ohne zusätzliche Crate-Abhängigkeit.
+/// Standard HMAC-SHA256 (RFC 2104) without an extra crate dependency.
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let mut k = [0u8; 64];
     if key.len() > 64 {
@@ -35,7 +35,7 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     outer.finalize().into()
 }
 
-/// Liefert das Ergebnis einer Meldung im Hintergrund an den konfigurierten Webhook aus.
+/// Delivers a message's outcome to the configured webhook in the background.
 pub fn deliver(st: St, m: db::Msg) {
     let Some(url) = m.webhook.clone() else { return };
     tokio::spawn(async move {
@@ -63,8 +63,8 @@ pub fn deliver(st: St, m: db::Msg) {
             }
             match req.body(body.clone()).send().await {
                 Ok(r) if r.status().is_success() => return,
-                Ok(r) => eprintln!("Webhook {} fehlgeschlagen: HTTP {}", m.id, r.status()),
-                Err(e) => eprintln!("Webhook {} fehlgeschlagen: {e}", m.id),
+                Ok(r) => eprintln!("Webhook {} failed: HTTP {}", m.id, r.status()),
+                Err(e) => eprintln!("Webhook {} failed: {e}", m.id),
             }
         }
     });

@@ -1,7 +1,7 @@
 {
   "items": "alerts",
   "key": "grafana:{fingerprint|labels.alertname}",
-  "title": "{annotations.summary|labels.alertname|'Grafana-Alarm'}",
+  "title": "{annotations.summary|labels.alertname|'Grafana alert'}",
   "text": "{annotations.description}\n\n{labels}",
   "link": "{generatorURL}",
   "value": "{values.*|labels.severity}",

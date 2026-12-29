@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lokaler Start ohne OIDC: /auth/login meldet direkt an. Nur für die Entwicklung.
+# Local start without OIDC: /auth/login signs in directly. Development only.
 set -e
 cd "$(dirname "$0")/.."
 [ -d web/node_modules ] || (cd web && pnpm install)
