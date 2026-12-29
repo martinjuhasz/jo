@@ -2,7 +2,7 @@
   import Card from './lib/Card.svelte';
   import Icon from './lib/Icon.svelte';
   import { api } from './lib/api.js';
-  import { formatLocale, t } from './lib/i18n.svelte.js';
+  import { t } from './lib/i18n.svelte.js';
   import { app, clock, go, hasActions, refresh, removeMessage, streamOf } from './lib/store.svelte.js';
 
   const messages = $derived(app.data ? app.data.messages : []);
@@ -63,8 +63,6 @@
     start = null;
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) later();
   }
-
-  const today = $derived(new Date().toLocaleDateString(formatLocale(), { weekday: 'short', day: 'numeric', month: 'short' }));
 </script>
 
 <header class="top">
@@ -73,13 +71,10 @@
 </header>
 
 {#if !messages.length}
-  <article class="empty" aria-label={t('emptyLabel')}>
-    <header>
-      <span class="who">{t('allQuiet')}</span>
-      <span class="when">{today}</span>
-    </header>
-    <p class="done-title">{t('allDone')}</p>
-  </article>
+  <section class="empty">
+    <div class="zero" aria-hidden="true"><span></span><span></span></div>
+    <p><span class="what">{t('openCount')}</span><strong>{t('allDone')}</strong></p>
+  </section>
 {/if}
 
 {#if current}
@@ -241,40 +236,50 @@
     align-items: center;
     justify-content: center;
   }
+  /* A zero in the shape of a card, with one more card peeking out behind it. */
   .empty {
-    margin-top: 18px;
-    min-height: 168px;
-    padding: 18px;
-    border-radius: 28px;
-    background: #6ee7b7;
-    color: var(--ink);
+    min-height: 60vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+  }
+  .zero {
+    position: relative;
+    width: 104px;
+    height: 150px;
+    flex: none;
+  }
+  .zero span {
+    position: absolute;
+    inset: 0;
+    border-radius: 34px;
+  }
+  .zero span:first-child {
+    background: #9d8cff;
+    transform: rotate(8deg);
+  }
+  .zero span:last-child {
+    border: 14px solid var(--fg);
+    background: var(--bg);
+  }
+  .empty p {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    gap: 2px;
   }
-  .empty header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-  }
-  .empty .who {
+  .empty .what {
     font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    color: var(--ink-soft);
+    color: var(--mu);
   }
-  .empty .when {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ink-soft);
-  }
-  .empty .done-title {
-    margin-top: 28px;
-    font-size: 30px;
+  .empty strong {
+    max-width: 5.5em;
+    font-size: 22px;
     font-weight: 700;
-    letter-spacing: -0.03em;
-    line-height: 1.08;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
   }
 </style>
