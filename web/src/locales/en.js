@@ -22,6 +22,12 @@ export default {
   errorStatus: 'Error {status}',
 
   // Inbox and history
+  markRead: 'Mark as read',
+  questions: 'Questions',
+  questionsWaiting: { one: 'one question is waiting', other: '{count} questions are waiting' },
+  questionOf: 'Question {index} of {total}',
+  laterNext: 'Later, next',
+  fyiCount: 'FYI · {count}',
   messages: 'Messages',
   emptyLabel: 'Empty',
   allQuiet: 'All quiet',
