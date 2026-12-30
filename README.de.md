@@ -116,6 +116,7 @@ Der VAPID-Schlüssel für Web Push entsteht beim ersten Start und liegt in der D
 
 ```sh
 scripts/dev.sh        # baut die Oberfläche, startet auf localhost:8080, Anmeldung ohne OIDC
+                      # ein leerer Datenordner wird mit Demo-Daten gefüllt
 cargo test
 (cd web && pnpm test)
 ```

@@ -15,6 +15,11 @@ scripts/dev.sh   # builds the web app, starts on localhost:8080, login without O
 `JO_DEV_LOGIN=1`, which the script sets, disables authentication. Never use it on
 a server others can reach.
 
+On a data directory without a database the script loads demo senders and
+messages from `scripts/demo-data.sh`. Delete `data/` to start over, or point
+`JO_DATA_DIR` and `PORT` at a second instance. The screenshots in `docs/images`
+show that demo data at 390×844.
+
 ## Checks
 
 CI runs these. The web app must be built first because it is embedded in the

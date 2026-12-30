@@ -19,7 +19,7 @@ One user, one container, one SQLite file.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/inbox-light.png">
-    <img src="docs/images/inbox-dark.png" alt="Inbox with a question from an agent and a multiple-choice card" width="260">
+    <img src="docs/images/inbox-dark.png" alt="Inbox with a stack of questions and a list of messages below" width="260">
   </picture>
   &nbsp;
   <picture>
@@ -208,7 +208,7 @@ HMAC-SHA256 and sent as `X-Jo-Signature: sha256=…`.
 
 Rust (axum, SQLite) and Svelte 5, built into a single binary. See
 [CONTRIBUTING.md](CONTRIBUTING.md); `scripts/dev.sh` starts everything on
-`localhost:8080` without OIDC.
+`localhost:8080` without OIDC and fills a fresh data directory with demo data.
 
 The server speaks English only. The web app's texts live in `web/src/locales`:
 `en.js` is the source and every other file there is a translation.

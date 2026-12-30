@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "jo", "runtimeExecutable": "sh", "runtimeArgs": ["scripts/dev.sh"], "port": 8080 }
+    { "name": "jo", "runtimeExecutable": "sh", "runtimeArgs": ["scripts/dev.sh"], "port": 8080 },
+    { "name": "jo-demo", "runtimeExecutable": "sh", "runtimeArgs": ["-c", "rm -rf data/demo && JO_DATA_DIR=data/demo PORT=8081 exec scripts/dev.sh"], "port": 8081 }
   ]
 }
