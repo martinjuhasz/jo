@@ -39,7 +39,7 @@ if [ -z "${RELEASE_DRY:-}" ]; then
 fi
 
 next="${version%.*}.$((${version##*.} + 1))"
-sed -i "0,/^version = \"$version\"\$/s//version = \"$next\"/" Cargo.toml
+sed -i "1,/^version = /s/^version = \"$version\"\$/version = \"$next\"/" Cargo.toml
 sed -i "/^name = \"$name\"\$/{n;s/^version = \"$version\"\$/version = \"$next\"/}" Cargo.lock
 # Without the number of the pull request: on GitHub it would link to something else.
 # shellcheck disable=SC2086
