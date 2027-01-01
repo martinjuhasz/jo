@@ -50,10 +50,13 @@ merges them locally and pushes the result to Forgejo.
 
 Renovate keeps the dependencies up to date there (`renovate.json`). It merges
 every update by itself, major versions included, once `.forgejo/workflows/ci.yml`
-passes: the checks above, and an image that builds and starts. A release stays a
-manual step.
+passes: the checks above, and an image that builds and starts.
 
 ## Releases
+
+Merged dependency updates are released by themselves: every night `.forgejo/workflows/release.yml`
+tags a patch version on Forgejo. If changes by people are waiting on `main` as well, it leaves the
+release to them. Everything else is released by hand:
 
 1. Bump `version` in `Cargo.toml`, run `cargo check`, and add a section to
    `CHANGELOG.md`.

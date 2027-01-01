@@ -1,0 +1,27 @@
+# Publishes merged dependency updates: once a night a patch version, when nothing else is waiting for a release.
+# The tag is mirrored to GitHub, whose release workflow builds the public images.
+# "Run workflow" releases what is on main right away, including changes by people.
+name: Release
+
+on:
+  schedule:
+    - cron: "15 0 * * *" # UTC
+  workflow_dispatch:
+
+concurrency:
+  group: release
+
+jobs:
+  patch:
+    runs-on: docker
+    container:
+      image: node:26.15.1-alpine
+    steps:
+      - run: apk add --no-cache git curl jq
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: sh .forgejo/release.sh
+        env:
+          TOKEN: ${{ github.token }}
