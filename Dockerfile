@@ -1,5 +1,5 @@
 # One image, one process: the web app is built and embedded into the server binary.
-FROM node:24.24.0-alpine AS web
+FROM node:26.15.1-alpine AS web
 WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
