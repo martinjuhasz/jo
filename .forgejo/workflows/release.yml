@@ -22,6 +22,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # The automatic token must not push to the protected main. This one may write to this repository.
+          token: ${{ secrets.RELEASE_TOKEN }}
       - run: sh .forgejo/release.sh
         env:
           TOKEN: ${{ github.token }}
