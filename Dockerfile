@@ -1,8 +1,8 @@
 # One image, one process: the web app is built and embedded into the server binary.
 FROM node:24-alpine AS web
 WORKDIR /web
-RUN npm install -g pnpm@12.9.1
 COPY web/package.json web/pnpm-lock.yaml ./
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build

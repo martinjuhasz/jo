@@ -1,0 +1,62 @@
+# The checks that gate a merge on the maintainer's Forgejo, where Renovate merges by itself once they pass.
+# Forgejo ignores .github/workflows because this directory exists; GitHub runs those and ignores this one.
+# Its runner starts every job in the given container and has no "ubuntu-latest".
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: docker
+    container:
+      image: node:24-bookworm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust in the version of the Dockerfile
+        run: |
+          version="$(sed -n 's/^FROM rust:\([0-9.]*\).*/\1/p' Dockerfile)"
+          test -n "$version"
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy --default-toolchain "$version"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build and test the web app
+        working-directory: web
+        run: |
+          npm install -g "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm test
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # Catches an update of a base image that the tests above do not see.
+  image:
+    runs-on: docker
+    container:
+      image: node:24-alpine
+    env:
+      NAME: jo-ci-${{ github.run_id }}
+    steps:
+      - run: apk add --no-cache git docker-cli docker-cli-buildx
+      - uses: actions/checkout@v7
+      - run: docker build -t "$NAME" .
+      - name: Start the image and wait until it is healthy
+        run: |
+          docker run -d --name "$NAME" \
+            -e JO_BASE_URL=https://jo.example.org \
+            -e JO_OIDC_ISSUER=https://id.example.org \
+            -e JO_OIDC_CLIENT_ID=ci \
+            "$NAME"
+          for _ in $(seq 15); do
+            docker exec "$NAME" jo healthcheck && exit 0
+            sleep 1
+          done
+          docker logs "$NAME"
+          exit 1
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -fv "$NAME" || true
+          docker rmi "$NAME" || true

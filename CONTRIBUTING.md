@@ -48,6 +48,11 @@ GitHub is a mirror of the maintainer's Forgejo, and the mirror overwrites it.
 Pull requests are therefore not merged with the button on GitHub: the maintainer
 merges them locally and pushes the result to Forgejo.
 
+Renovate keeps the dependencies up to date there (`renovate.json`). It merges
+every update by itself, major versions included, once `.forgejo/workflows/ci.yml`
+passes: the checks above, and an image that builds and starts. A release stays a
+manual step.
+
 ## Releases
 
 1. Bump `version` in `Cargo.toml`, run `cargo check`, and add a section to
