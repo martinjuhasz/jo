@@ -1,5 +1,5 @@
 # One image, one process: the web app is built and embedded into the server binary.
-FROM node:24-alpine AS web
+FROM node:24.24.0-alpine AS web
 WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
@@ -7,7 +7,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM rust:1.89-slim-trixie AS build
+FROM rust:1.101-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
