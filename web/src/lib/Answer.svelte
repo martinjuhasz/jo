@@ -25,7 +25,13 @@
   let error = $state('');
 
   const chosen = $derived(select ? (select.multiple ? picked : single ? [single] : []) : []);
+  const canToggleAll = $derived(Boolean(select && select.multiple && options.length > 1 && shown.length === options.length));
+  const allPicked = $derived(options.length > 0 && options.every((o) => picked.includes(o)));
   const canSend = $derived(chosen.length > 0 || text.trim() !== '');
+
+  function toggleAll() {
+    picked = allPicked ? [] : [...options];
+  }
 
   function newId() {
     return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -100,8 +106,13 @@
   {:else if select || actions.text}
     <form onsubmit={submit}>
       {#if select}
-        <fieldset>
-          <legend>{select.multiple ? t('chooseSeveral') : t('chooseOne')}{shown.length < options.length ? ` · ${t('shownOf', { shown: shown.length, total: options.length })}` : ''}</legend>
+        <div class="group" role="group" aria-labelledby="select-legend-{msg.id}">
+          <div class="select-head">
+            <span id="select-legend-{msg.id}" class="legend">{select.multiple ? t('chooseSeveral') : t('chooseOne')}{shown.length < options.length ? ` · ${t('shownOf', { shown: shown.length, total: options.length })}` : ''}</span>
+            {#if canToggleAll}
+              <button class="toggle-all" type="button" onclick={toggleAll} disabled={phase === 'sending'}>{allPicked ? t('deselectAll') : t('selectAll')}</button>
+            {/if}
+          </div>
           {#each shown as o (o)}
             <label class="opt">
               <span>{o}</span>
@@ -115,7 +126,7 @@
           {#if shown.length < options.length}
             <a class="more" href="/m/{msg.id}" onclick={(e) => (e.preventDefault(), go(`/m/${msg.id}`))}>{t('showAll', { count: options.length })} <Icon name="chevron" size={16} width={2.4} /></a>
           {/if}
-        </fieldset>
+        </div>
       {/if}
       {#if actions.text}
         <input class="field" type="text" bind:value={text} aria-label={select ? t('note') : t('answer')} placeholder={select ? t('noteOptional') : t('writeAnswer')} maxlength="2000" enterkeyhint="send" />
@@ -136,23 +147,35 @@
     color: var(--ink);
   }
   form,
-  fieldset {
+  .group {
     display: flex;
     flex-direction: column;
     gap: 6px;
     margin: 0;
     padding: 0;
-    border: 0;
     min-width: 0;
   }
-  form {
-    gap: 6px;
+  .select-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 0 2px;
   }
-  legend {
-    padding: 0 0 6px;
+  .legend {
     font-size: 12px;
     font-weight: 600;
     color: var(--ink-soft);
+  }
+  .toggle-all {
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 15px;
+    background: var(--well);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+    flex: none;
   }
   .opt,
   .field {

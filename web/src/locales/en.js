@@ -73,6 +73,8 @@ export default {
   confirm: 'Confirm',
   chooseOne: 'Choose one',
   chooseSeveral: 'Choose one or more',
+  selectAll: 'Select all',
+  deselectAll: 'Deselect all',
   shownOf: '{shown} of {total}',
   showAll: 'Show all {count}',
   note: 'Note',

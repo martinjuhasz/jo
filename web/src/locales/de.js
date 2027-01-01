@@ -72,6 +72,8 @@ export default {
   confirm: 'Bestätigen',
   chooseOne: 'Eine Antwort',
   chooseSeveral: 'Mehrere möglich',
+  selectAll: 'Alles auswählen',
+  deselectAll: 'Alles abwählen',
   shownOf: '{shown} von {total}',
   showAll: 'Alle {count} anzeigen',
   note: 'Anmerkung',
