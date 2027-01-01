@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2
+
+- Let Renovate merge dependency updates once the checks pass
+- Update all non-major dependencies
+- Update dependency @fontsource-variable/manrope to v6
+- Update dependency node to v26
+- Update Rust crate reqwest to 0.13.6
+
 ## 0.4.1
 
 - Inbox: questions are a stack of large cards again, with "Later, next" and swiping to move on
