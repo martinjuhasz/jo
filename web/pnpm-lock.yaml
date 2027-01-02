@@ -193,7 +193,7 @@ importers:
         specifier: ^7.4.0
         version: 7.4.0(svelte@5.64.0)(vite@8.4.6)
       svelte:
-        specifier: ^5.63.1
+        specifier: ^5.64.0
         version: 5.64.0
       vite:
         specifier: ^8.4.6
