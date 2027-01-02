@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Questions with multiple choices have a button that selects or deselects all options
+- Update dependency svelte to ^5.63.1
+
 ## 0.4.2
 
 - Let Renovate merge dependency updates once the checks pass
